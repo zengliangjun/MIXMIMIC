@@ -94,6 +94,13 @@ class BaseEnvRLCfg:
     lr_decay_by: int = 0
     pi_anneal_len: int = 0
     pi_anneal_min: float = 0.1
+    # ---- NablaMimic deferred systems (Phase 10): defaults reproduce current behavior;
+    # nablamimic / shac override these in their per-algorithm configs. ----
+    critic_pre_state: bool = True
+    term_penalty: tuple[float, float, float] | None = None
+    reset_sampling: str = "supermimic"
+    uniform_over: str = "bins"
+    actor_ema_warmup: bool = False
 
 
 @dataclass

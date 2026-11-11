@@ -88,7 +88,8 @@ class TrackingSim:
     def __init__(self, sim_cfg: SimulationCfg, num_envs: int, robot: RobotSpec, motion: MotionLib, mdp: MDP,
                  device: str, gamma: float = 0.99, eval_mode: bool = False, max_episode_steps: int = 500,
                  reset_noise: bool = True, randomize: bool | None = None, fail_reset: float = 0.0, bin_fix: bool = False,
-                 reset_masked: bool = False, terms: TermSet | None = None):  # fmt: skip
+                 reset_masked: bool = False, reset_sampling: str = "supermimic", uniform_over: str = "bins",
+                 terms: TermSet | None = None):  # fmt: skip
         """``randomize`` (default: not eval_mode) switches domain randomization, observation noise and
         delay, and pushes; ``eval_mode`` switches evaluation bookkeeping (no auto-reset, episode starts
         exactly on the reference)."""
@@ -151,6 +152,11 @@ class TrackingSim:
         # Phase 6 (T5): when True, step() routes to step_tail_masked (capturable reset + bin_w_avg gate).
         # Named ``_reset_masked`` to avoid shadowing the existing ``reset_masked`` method.
         self._reset_masked = reset_masked
+        # Phase 10 (T4): reset-frame distribution. supermimic/bins is the legacy
+        # return-weighted 1 s-bin mix (unchanged, bit-exact); uniform/frames adds
+        # the NablaMimic shac path (uniform over frames with >=1 step left).
+        self.reset_sampling = reset_sampling
+        self.uniform_over = uniform_over
         # --eprobe_share: externally set reset distribution (train.py: the windows before the deployed
         # policy's evaluation-condition failures), mixed in with share focus_share
         self.focus_q, self.focus_share = None, 0.0
@@ -180,16 +186,47 @@ class TrackingSim:
         return (p, R, root_v[:, :3].clone(), w, d.joint_pos.clone(), d.joint_vel.clone())
 
     # ------------------------------------------------------------------ reset
+    @staticmethod
+    def _supermimic_bin_probs(num_bins, bin_G, G_max, bin_w_avg):
+        """Phase 10 T4 / TR-4.1: the supermimic/bins reset mix, pinned so the default
+        no-op path cannot drift. Per-bin base probs (before the fail_reset / focus
+        overlays) — element-wise identical to the pre-Phase-10 hardcoded line."""
+        soft = torch.softmax(-25.0 * bin_G / G_max, 0)
+        return 0.5 / num_bins + 0.4 * soft + 0.1 * bin_w_avg / bin_w_avg.sum()
+
+    @staticmethod
+    def _uniform_frame_probs(motion):
+        """Phase 10 T4 / TR-4.2: uniform over valid frames (NablaMimic ``env.valid``).
+
+        A frame is valid iff it has at least one step left: ``f < clip_end[clip_id[f]]``
+        (the last frame of each clip is excluded). No softmax / ``bin_G`` / history
+        term — the shac (uniform/frames) reset distribution.
+        """
+        idx = torch.arange(motion.num_frames, device=motion.clip_id.device)
+        valid = (idx < motion.clip_end[motion.clip_id]).float()
+        return valid / valid.sum().clamp(min=1e-6)
+
     def sample_frames(self, n: int, gate: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         """``gate`` (reset_masked): a 0-dim bool; the running average bin_w_avg only advances where it is true (the
         eager reset samples only when an episode ended)."""
         m = self.motion
+        if self.reset_sampling == "uniform" and self.uniform_over == "frames":
+            # NablaMimic shac: uniform over valid frames, sampled directly. No bin
+            # stats are touched on this path (they are unused).
+            f = torch.multinomial(self._uniform_frame_probs(m), n, replacement=True)
+            return f, m.frame_bin[f]
         soft = torch.softmax(-25.0 * self.bin_G / self.G_max, 0)
         if gate is None:
             self.bin_w_avg.mul_(0.999).add_(0.001 * soft)
         else:
             self.bin_w_avg.copy_(torch.where(gate, self.bin_w_avg * 0.999 + 0.001 * soft, self.bin_w_avg))
-        probs = 0.5 / m.num_bins + 0.4 * soft + 0.1 * self.bin_w_avg / self.bin_w_avg.sum()
+        if self.reset_sampling == "uniform":
+            # uniform/bins: equal per-bin; the return-weighted softmax and the
+            # bin_w_avg history term are dropped (unused on this path).
+            probs = torch.full((m.num_bins,), 1.0 / m.num_bins, device=self.device)
+        else:
+            # supermimic/*: the legacy mix (bit-exact for the default supermimic/bins).
+            probs = self._supermimic_bin_probs(m.num_bins, self.bin_G, self.G_max, self.bin_w_avg)
         if self.fail_reset > 0:
             fail = torch.zeros_like(self.bin_fail).index_add_(0, self.bin_prev, self.bin_fail)
             fail = fail / fail.sum().clamp(min=1e-6)

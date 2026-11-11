@@ -112,6 +112,28 @@ def joint_limit(S, motion, f, *, a, a_prev, xi, kin, cfg, **_):
     return (torch.relu(q - soft_hi) + torch.relu(soft_lo - q)).sum(-1)
 
 
+def termination_penalty(e_z, e_tilt, term_penalty, term_height, term_tilt, dt=CONTROL_DT):
+    """Smooth termination penalty added to the imagined-rollout reward (Phase 10 / AC-2).
+
+    Mirrors NablaMimic ``train.termination_penalty``::
+
+        -W * dt * [ (relu(dz - DZ0) / (term_height - DZ0))^2
+                  + (relu(dtilt - DTILT0) / (term_tilt - DTILT0))^2 ]
+
+    where ``dz = e_z`` and ``dtilt = e_tilt`` are the root height / tilt errors vs the
+    reference (see :func:`tasks.tracking.mdp.terminations.hazard_margins`).
+    ``term_penalty`` is the 3-tuple ``(W, DZ0, DTILT0)`` or ``None``; ``None`` returns a
+    zero tensor (no-op) so the default-off path is byte-identical. Training-objective
+    only — wired in ``EagerRunner._reward_term``; the eval / play reward is unaffected.
+    """
+    if term_penalty is None:
+        return torch.zeros_like(e_z)
+    w, dz0, dg0 = term_penalty
+    pen = ((torch.relu(e_z - dz0) / (term_height - dz0)) ** 2
+           + (torch.relu(e_tilt - dg0) / (term_tilt - dg0)) ** 2)
+    return -w * dt * pen
+
+
 def reward_weights(cfg: RewardCfg) -> dict:
     """Weights for :func:`mimicore.mdp_eval.aggregate_reward`.
 

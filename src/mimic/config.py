@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import math
 from dataclasses import dataclass, field
 
 
@@ -81,6 +82,13 @@ class AlgorithmPreset:
     reset_masked: bool = False        # Phase 6: capturable masked reset + bin_w_avg gate (mirrors --reset_masked); needs bin_fix
     pi_ref_skip: bool = False
     ref_contact_fix: bool = False
+    # ---- NablaMimic deferred systems (Phase 10): modeled from NablaMimic/src/nablamimic/train.py.
+    # Defaults reproduce MIXMIMIC's current behavior so the 3 migrated algos stay bit-exact;
+    # nablamimic / shac override these in their per-algorithm configs. ----
+    critic_pre_state: bool = True          # fit critic on the pre-transition (start) state; False = post-transition
+    term_penalty: tuple[float, float, float] | None = None  # (W, DZ0, DTILT0) smooth termination penalty; None = off
+    reset_sampling: str = "supermimic"     # "supermimic" (return-weighted 1 s bins) | "uniform"
+    uniform_over: str = "bins"             # uniform reset part over "bins" (1 s) | "frames"
     # ---- play / eval ----
     play: bool = False                # eval_mode: no DR / obs-noise / push, no auto-reset
     # ---- systems ----
@@ -88,6 +96,7 @@ class AlgorithmPreset:
     pi_opt: str = "adam"
     wm_mirror: float = 0.0            # mirror-augmentation share (Phase 1b-1; >0 enables it)
     pi_ema: float = 0.0               # policy EMA decay (Phase 6; 0 = off, >0 enables Polyak EMA of the policy)
+    actor_ema_warmup: bool = False    # Phase 10: warm EMA decay to min(pi_ema, (1+n)/(10+n)) (NablaMimic --actor-ema-warmup)
     fused_rot: bool = False           # elementwise 3x3 products (fused by torch.compile); Phase 6 — mirrors --fused_rot
     batch_goal_enc: bool = False      # encode all H x B policy goals at once (off the serial chain); Phase 6 — mirrors --batch_goal_enc
     # ---- eprobe (Phase 6 T6): evaluation-guided reset steering (mirrors instantTrack --eprobe_*) ----
@@ -295,6 +304,20 @@ def validate(cfg: AlgorithmPreset) -> None:
         raise ValueError("overlap_critic requires overlap_wm (mirrors --overlap_critic needs --overlap_wm)")
     if cfg.eprobe_graph and not cfg.collect_graph:
         raise ValueError("eprobe_graph requires collect_graph (the sweep capture shares the collect-graph infrastructure)")
+    # ---- Phase 10 (T1): NablaMimic deferred config validation (fail-loud, spec G6) ----
+    if cfg.reset_sampling not in ("supermimic", "uniform"):
+        raise ValueError(
+            f"reset_sampling must be 'supermimic' or 'uniform', got {cfg.reset_sampling!r}")
+    if cfg.uniform_over not in ("bins", "frames"):
+        raise ValueError(
+            f"uniform_over must be 'bins' or 'frames', got {cfg.uniform_over!r}")
+    if cfg.term_penalty is not None:
+        tp = cfg.term_penalty
+        if (not isinstance(tp, (tuple, list)) or len(tp) != 3
+                or not all(isinstance(x, (int, float)) and math.isfinite(float(x)) for x in tp)):
+            raise ValueError(
+                "term_penalty must be None or a 3-tuple of finite floats "
+                f"(W, DZ0, DTILT0), got {tp!r}")
     # ---- checkpoint io mutex (Phase 2) ----
     if cfg.resume and cfg.play:
         raise ValueError("resume (continue training) and play (eval) are mutually exclusive")

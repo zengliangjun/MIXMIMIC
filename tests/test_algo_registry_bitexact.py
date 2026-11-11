@@ -83,7 +83,15 @@ def test_tuple_fields_match_element_wise(name):
     ref = SNAPSHOT[name]
     for f in dataclasses.fields(preset):
         if f.name in _TUPLE_FIELDS:
-            actual = list(getattr(preset, f.name))
+            actual = getattr(preset, f.name)
+            if actual is None or ref[f.name] is None:
+                # Optional tuple knobs (e.g. Phase 10 term_penalty) may be None on
+                # both sides; element-wise list() would crash on None.
+                assert actual == ref[f.name], (
+                    f"{name}.{f.name}: expected {ref[f.name]!r} got {actual!r}"
+                )
+                continue
+            actual = list(actual)
             assert actual == ref[f.name], (
                 f"{name}.{f.name}: expected {ref[f.name]!r} got {actual!r}"
             )

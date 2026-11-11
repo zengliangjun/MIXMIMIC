@@ -36,6 +36,7 @@ from mimicore.state import flatten_state, inv_dim, unflatten_state
 from tasks.tracking.config.g1 import apply_term_overrides, build_g1_runtime
 from tasks.tracking.mirror import Mirror
 from tasks.tracking.mdp import rewards as R
+from tasks.tracking.mdp import terminations as T
 from tasks.tracking.rl.checkpoint import (
     assert_resume_compatible,
     load_checkpoint,
@@ -160,7 +161,9 @@ class EagerRunner:
         # ---- env + buffer ----
         self.env = TrackingSim(sim_cfg, c.num_envs, spec, motion, mdp, device, gamma=c.gamma,
                                eval_mode=c.play, fail_reset=c.fail_reset, bin_fix=c.bin_fix,
-                               reset_masked=c.reset_masked, terms=terms)
+                               reset_masked=c.reset_masked,
+                               reset_sampling=c.reset_sampling, uniform_over=c.uniform_over,
+                               terms=terms)
         if c.reset_masked:
             # Phase 6 (T5): keep the focus distribution in fixed device tensors so a
             # captured reset_masked follows them (mirrors instantTrack train.py L793-794).
@@ -280,7 +283,8 @@ class EagerRunner:
                                    nxt, nxt - 1)
         # probe simulator: eval-mode, no DR, no reset noise (clean deployed-policy rollouts)
         self.penv = TrackingSim(self.sim_cfg, self.ep_p, self.spec, self.motion, self.mdp, dev,
-                                eval_mode=True, randomize=False, reset_noise=False)
+                                eval_mode=True, randomize=False, reset_noise=False,
+                                reset_sampling=c.reset_sampling, uniform_over=c.uniform_over)
         if c.eprobe_graph or c.eprobe_async:
             # T6 implements the numerically-identical eager sweep; graph/async capture
             # (perf only) is wired in T7 alongside collect_graph.
@@ -369,22 +373,40 @@ class EagerRunner:
         for p in m.parameters():
             p.requires_grad_(flag)
 
+    @staticmethod
+    def _ema_lerp_weight(pi_ema: float, actor_ema_warmup: bool, n: int) -> float:
+        """Phase 10 T6 / AC-5: weight on the live policy in the EMA lerp.
+
+        NablaMimic ``train.py`` L840: the EMA retention on the running average is
+        ``min(pi_ema, (1 + n) / (10 + n))`` when ``actor_ema_warmup`` is on (a short
+        warmup that weights the live policy heavily in the first updates), else
+        ``pi_ema``. The lerp weight on the live policy is ``1 - retention``. ``n`` is
+        the number of averages already performed (``AveragedModel.n_averaged`` read
+        before the increment). Pure host arithmetic → graph-capture-safe, identical
+        to the existing ``1 - pi_ema`` scalar.
+        """
+        retention = min(pi_ema, (1.0 + n) / (10.0 + n)) if actor_ema_warmup else pi_ema
+        return 1.0 - retention
+
     @torch.no_grad()
     def _ema_step(self):
-        """Polyak EMA of the live policy into ``pi_avg`` (Phase 6).
+        """Polyak EMA of the live policy into ``pi_avg`` (Phase 6; warmup in Phase 10).
 
         Mirrors instantTrack ``train.py::ema_update``: a ``_foreach_lerp_`` over
-        params + buffers with weight ``1 - pi_ema``, no host-side first-call test
-        (graph-capture-safe). ``pi_avg`` is constructed as a deepcopy of the live
-        policy, so the first lerp is a no-op (avg == live), matching the
-        reference's first-call copy. No-op when ``pi_avg is None``.
+        params + buffers, no host-side first-call test (graph-capture-safe). ``pi_avg``
+        is constructed as a deepcopy of the live policy, so the first lerp is a no-op
+        (avg == live), matching the reference's first-call copy. No-op when
+        ``pi_avg is None`` (i.e. ``pi_ema == 0``). With ``actor_ema_warmup`` the lerp
+        weight follows ``_ema_lerp_weight``; without it the weight is exactly
+        ``1 - pi_ema`` (bit-exact pre-Phase-10 behavior).
         """
         avg = self.pi_avg
         if avg is None:
             return
+        decay = self._ema_lerp_weight(self.cfg.pi_ema, self.cfg.actor_ema_warmup, int(avg.n_averaged))
         a = list(avg.module.parameters()) + list(avg.module.buffers())
         live = [t.detach() for t in list(self.pi.parameters()) + list(self.pi.buffers())]
-        torch._foreach_lerp_(a, live, 1 - self.cfg.pi_ema)
+        torch._foreach_lerp_(a, live, decay)
         avg.n_averaged += 1
 
     def _wm_rollout(self, s, a, a_prev, xi):
@@ -411,7 +433,19 @@ class EagerRunner:
         return S1, a, o_hist, f1, self.motion.goal(f1, self.K)
 
     def _reward_term(self, S, f, a, a_prev):
-        return self.mdp.reward(S, f, a, a_prev, w_contact=self.cfg.contact_reward), self.mdp.soft_termination(S, f)
+        r = self.mdp.reward(S, f, a, a_prev, w_contact=self.cfg.contact_reward)
+        d = self.mdp.soft_termination(S, f)
+        if self.cfg.term_penalty is not None:
+            # Phase 10 / AC-2: smooth termination penalty on the imagined-rollout reward
+            # only (training objective). Mirrors NablaMimic train.termination_penalty;
+            # e_z / e_tilt come from the same shared helper as bad_pose / soft so the
+            # penalty and termination math cannot drift (dual-state contract). Default
+            # term_penalty=None → this branch is skipped, byte-identical to pre-Phase-10.
+            e_z, e_tilt = T.hazard_margins(S, self.mdp.motion, f)
+            r = r + R.termination_penalty(
+                e_z, e_tilt, self.cfg.term_penalty,
+                self.mdp.tcfg.term_height, self.mdp.tcfg.term_tilt)
+        return r, d
 
     def _gae_targets(self, V, rews, dones):
         R = V[-1]
@@ -420,6 +454,17 @@ class EagerRunner:
             R = rews[t] + self.cfg.gamma * (1 - dones[t]) * ((1 - self.cfg.lam) * V[t + 1] + self.cfg.lam * R)
             targets.append(R)
         return torch.stack(targets[::-1])
+
+    @staticmethod
+    def _critic_feature_slice(X, critic_pre_state):
+        """Select the critic regression features from the (HZ+1, B, D) state-feature stack X.
+
+        Phase 10 (T2): ``targets[t]`` (from ``_gae_targets``) estimates the return from the
+        pre-state of transition t. With ``critic_pre_state=True`` (default) the critic is fit
+        on the pre-state features ``X[:-1]``; with ``False`` it is fit on the post-state
+        features ``X[1:]`` — mirroring NablaMimic ``cobs_pre`` vs ``cobs``.
+        """
+        return X[:-1] if critic_pre_state else X[1:]
 
     def _critic_loss(self, X, Y):
         return ((self.critic(X) - Y) ** 2).mean()
@@ -532,7 +577,8 @@ class EagerRunner:
         self.critic.norm.update(X)
         with torch.no_grad():
             targets = self._gae_targets(self.critic(X), rews, dones)
-        Xf, Yf = X[:-1].reshape(-1, X.shape[-1]), targets.reshape(-1)
+        Xf = self._critic_feature_slice(X, c.critic_pre_state)
+        Xf, Yf = Xf.reshape(-1, X.shape[-1]), targets.reshape(-1)
         n = Xf.shape[0]
         mb = n // c.critic_minibatches
         v_loss = torch.zeros(())

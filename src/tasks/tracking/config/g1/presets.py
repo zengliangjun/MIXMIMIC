@@ -36,30 +36,31 @@ PRESETS: dict[str, AlgorithmPreset] = {}
 
 # Unported source-project flags per preset (for `--list-presets` display). The
 # migrated PyTorch algos are 100% faithful (every scripts/presets.sh flag is now
-# modeled by their per-algorithm configs), so their lists stay empty. Only
-# nablamimic / shac still defer exact_sim (needs nablaengine) and other unported
-# source systems.
+# modeled by their per-algorithm configs), so their lists stay empty. nablamimic /
+# shac still defer exact_sim (needs nablaengine) and the Batch-2 systems.
 DEFERRED_FLAGS: dict[str, list[str]] = {
     # migrated algos: every source flag is modeled → nothing deferred.
     "supermimic": [],
     "instanttrack": [],
     "blinkmimic": [],
-    # Phase 3 NablaMimic alignment: landed = learned_wm placeholder dynamics +
-    # perrow_clip_target ported math (clip + RMS target + 1-step regression).
-    # Deferred = exact_sim (needs nablaengine) + unported source systems + full
-    # PODS ring-buffer / cross-window M-step + curve alignment (spec §3.2 / Q2).
+    # Phase 10 (Batch 1) LANDED for nablamimic / shac: critic_pre_state,
+    # term_penalty, residual_action (≡ pi_ref_skip), reset_sampling/uniform_over,
+    # actor_ema (pi_ema) + actor_ema_warmup. Still deferred = exact_sim (needs
+    # nablaengine) + the Batch-2 systems below + curve alignment.
     "nablamimic": [
         "dynamics=exact_sim (needs nablaengine — not installed)",
-        "critic_pre_state", "term_penalty", "anchor_to_decoder",
-        "enc_hoist", "residual_action", "reset_sampling", "actor_ema",
-        "PPO gradient", "PODS ring-buffer + cross-window M-step regression",
+        "anchor_to_decoder (Batch 2 — needs motion.goal anchor tail + ckpt invalidation)",
+        "enc_hoist (Batch 2)",
+        "PPO gradient (Batch 2 — gradients/ppo.py)",
+        "PODS ring-buffer + cross-window M-step regression (Batch 2)",
         "curve alignment",
     ],
     "shac": [
         "dynamics=exact_sim (needs nablaengine — not installed)",
-        "critic_pre_state", "term_penalty", "anchor_to_decoder",
-        "enc_hoist", "residual_action", "reset_sampling", "actor_ema",
-        "PPO gradient", "curve alignment",
+        "anchor_to_decoder (Batch 2)",
+        "enc_hoist (Batch 2)",
+        "PPO gradient (Batch 2)",
+        "curve alignment",
     ],
 }
 
