@@ -29,3 +29,5 @@ class NablaMimicEnvRLCfg(BaseEnvRLCfg):
     pi_ref_skip: bool = True               # residual_action: a += (q_ref - q0) / alpha
     pi_ema: float = 0.999                  # --actor-ema (NablaMimic)
     actor_ema_warmup: bool = True          # --actor-ema-warmup: min(pi_ema, (1+n)/(10+n))
+    anchor_to_decoder: bool = True         # Phase 10 B2: --anchor-to-decoder (faithful configs/base/ours.args)
+    enc_hoist: bool = True                 # Phase 10 B2: --enc_hoist on (faithful ours.args)

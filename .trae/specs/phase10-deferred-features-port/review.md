@@ -208,3 +208,104 @@ No actionable findings were identified.
 - I did **not** modify any `src/`, `tests/`, `docs/`, or fixture file. The only file I created is this `review.md`; helper scripts (`/tmp/review_p10_verify.py`) and test logs (`/tmp/review_p10_tests.log`, `/tmp/review_p10_full.log`) live in `/tmp/`, outside the repo.
 - NFR-4 full-suite count: I independently re-ran the full suite once (375 passed / 0 failed / EXIT=0), which agrees with the implementer's reported run #2 (375/0). The targeted new-test run (119/0) independently confirms every Batch-1 test is green. No known flakes (`test_scalar_alignment`, `test_cross_backend_ckpt`) tripped in either run, so no flake re-run was needed.
 - I did not take the implementer's `tasks.md` Evidence lines on trust: each was re-confirmed by reading the cited code and, where applicable, by running the tests / the verification script myself.
+
+---
+
+## R2 — Phase 10 Batch 2 (AC-6 / AC-7 / AC-8 / AC-9 + NFRs)
+
+**Reviewer:** R2 (second-pass, independent). **Scope:** Batch 2 only — `anchor_to_decoder` (AC-6), `enc_hoist` (AC-7), PPO gradient (AC-8), full PODS (AC-9), and the shared NFRs. Read-only; R1 preserved verbatim above.
+**Verdict: PASS.** Rubric: AC-8 = 5, AC-9 = 5 (both ≥ the 4 threshold). No actionable findings.
+
+### AC-by-AC
+
+**AC-6 — `anchor_to_decoder` (feed the 6-D anchor orientation into the actor decoder): met.**
+
+- [nets.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/nets.py#L172-L224) — `Policy.__init__`: `anchor_k = 6 if anchor_to_decoder else 0`; the encoder input dim drops by `anchor_k` (`ref_goal_dim = goal_dim - self.anchor_k`), the decoder input grows by `anchor_k`, and a zero `anchor_dec` `nn.Parameter` of shape `anchor_k` is added. `forward` routes `goal[..., :-anchor_k]` to the encoder and concatenates `goal[..., -anchor_k:]` to the decoder input; `update_goal_norm` normalizes only the encoder part. When `anchor_to_decoder=False`, `anchor_k=0` so `anchor_dec` has shape 0 (no trainable param, no `nn.Linear`/`torch.cat` op) and the goal flows through verbatim — byte-identical to the pre-Batch-2 path.
+- [runner.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/runner.py#L95-L97) — `GOAL_DIM = motion.goal_dim(self.K) + (6 if cfg.anchor_to_decoder else 0)`, so default-off is width-preserving. [runner.py L431-L438](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/runner.py#L431-L438) — `_goal(f, R)` appends `self.motion.anchor_rel_6d(f, R)` (the 6-D tail) only when the flag is on.
+- [motion.py L141-L150](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/mimicore/motion.py#L141-L150) — new `anchor_rel_6d` method returns `mat_to_6d(anchor_k_pose.rotation.T @ root_R[f])`. This is the AC-6 prerequisite (spec FR-3 / open question A4): it is a new method, not a modification of `goal()`, so `motion.goal_dim` is unchanged for `anchor_to_decoder=False`. Cross-checked against NablaMimic `GOAL_ANCHOR` (6-D root orientation, `mat_to_6d(R)` where `R = quat_to_rot_mat(q_inv @ q_ref_f)` = `root_R[f].T @ root_R_ref` = `anchor_k_pose.rotation.T @ root_R[f]`).
+- [checkpoint.py L208](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/checkpoint.py#L208) — `structural_signature` now includes `("anchor_to_decoder", bool(cfg.anchor_to_decoder))`, so a checkpoint saved with the flag on cannot be resumed with it off (and vice versa). This is the documented incompatibility (spec Q4 = A). Old checkpoints with the field absent load with the default `False` via `cfg_from_dict` (dataclass defaults), preserving forward-compat.
+- Tests ([test_anchor_to_decoder.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_anchor_to_decoder.py), 20 cases): on/off architecture (encoder/decoder width, `anchor_dec` param presence, zero-init), forward shape & numeric invariance (`anchor_dec=0` ⇒ output unchanged), `GOAL_DIM` +6 on = `motion.root_ori_6d` length, byte-identical off path, checkpoint cross-toggle rejection, `validate` fail-loud when encoder width mismatches `GOAL_DIM` (i.e. flag toggled on without rebuilding). All green in my targeted run.
+
+**AC-7 — `enc_hoist` (pre-compute actor goal encodings over the imagined horizon): met.**
+
+- [runner.py L550-L561](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/runner.py#L550-L561) — when `cfg.batch_goal_enc or cfg.enc_hoist`, `Z = self.pi.encode(G_all)` is computed once for the whole `HZ`-window (`G_all = motion.goal(F, K)` with `F = f + arange(HZ)`), and each `_imag_step` uses `Z[t]`, skipping its per-step `self.encode`. Numerically identical to the non-hoisted path because `sample_valid_starts` guarantees `f + HZ <= clip_end`, so `F[t]` equals the serial `f1` at each step, and `pi.encode` consumes only the reference part (the anchor tail is appended separately in the decoder regardless of hoist).
+- [config.py L333-L336](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/mimic/config.py#L333-L336) — `validate` raises `ValueError("enc_hoist requires anchor_to_decoder=True (the hoisted encoder must exclude the anchor tail)")` when `enc_hoist` is on without `anchor_to_decoder`. Cross-checked against NablaMimic `train.py` L329 (`assert args.enc_hoist == "off" or (args.anchor_to_decoder ...)`).
+- Tests ([test_enc_hoist.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_enc_hoist.py), 11 cases): on/off rollout equivalence ≤1e-6 (identical seeds → identical actions), off path issues `HZ` distinct `pi.encode` calls (no precompute), on path issues exactly 1 (hoist happens once), composition with `batch_goal_enc`, and the `validate` fail-loud guard. All green.
+
+**AC-8 — PPO gradient (clipped policy-gradient objective with value co-training): rubric 5/5.**
+
+- New file [ppo.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/gradients/ppo.py), registered via `@register_gradient("ppo")` and imported by [gradients/__init__.py L10](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/gradients/__init__.py#L10). Seven pure functions ported **verbatim** from NablaMimic `src/nablamimic/ppo.py`, each with a source-line citation, and I re-verified each against the source:
+  - `gauss_logp` (ppo.py L53-54 ↔ NablaMimic L53-54): `-0.5*((a-mu)/std)**2 - log_std - 0.5*log2pi` summed, `std=exp(log_std)`. ✓
+  - `gae` (L97-110 ↔ L226-235): `delta = r + γ·v_next·(1-d) - v`; `adv = δ + γ·λ·(1-d)·adv_next` reverse scan. ✓
+  - `normalize_advantages` (L112 ↔ L243): `(adv-mean)/(std(unbiased=False)+1e-8)` — explicit `unbiased=False` to match JAX's population std (ddof=0). ✓
+  - `clipped_surrogate` (L115-116 ↔ L250-251): `ratio=exp(logp_new-logp_old)`, `-mean(min(ratio·adv, clamp(ratio,1±clip)·adv))`. ✓
+  - `value_clip_loss` (L118-119 ↔ L253-254): `v_clip=v_old+clamp(v_new-v_old,±clip)`, `mean(max((v_new-ret)**2,(v_clip-ret)**2))`. ✓
+  - `entropy` (L121 ↔ L255): `(log_std + 0.5·log(2πe)).sum()`. ✓
+  - `kl_divergence` (L123 ↔ L257-258): `mean(sum(log_std_new - log_std_old + (std_old² + (μ_old-μ_new)²)/(2·std_new²) - 0.5))`. ✓
+  - rsl_rl adaptive-KL lr (L143-147 ↔ L266-269): `kl>2·desired → lr/1.5 (floor 1e-5)`; `kl<desired/2 → lr*1.5 (cap 1e-2)`. ✓
+  - Constants `CLIP=0.2`, `VALUE_COEF=1.0`, `ENTROPY=0.005`, `DESIRED_KL=0.01`, `MAX_GRAD_NORM=1.0` match NablaMimic defaults (`ppo.py` L23-32 / `train.py` L24-31). ✓
+- [runner.py L579-L593](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/runner.py#L579-L593): PPO path builds `Policy(stochastic=True)` ([runner.py L124-L128](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/runner.py#L124-L128)) → `log_std` exists; critic is **not** frozen; rollout data gains `rews/dones/X/V_old`; the processor co-updates critic and returns `v_loss`, so the separate `critic_fit` is skipped ([runner.py L601-L613](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/runner.py#L601-L613)). Opt-in: no preset selects `gradient="ppo"`, so all five presets are byte-identical and the default `Policy.log_std is None` (no param, no optimizer coupling).
+- Tests ([test_ppo_equiv.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_ppo_equiv.py), 13 cases): seven JAX-fp64 reference parity tests (a hand-ported `_jax_refs` module with NablaMimic line citations, run with `jax_enable_x64=True`) comparing each pure function ≤1e-5 over multiple randomized inputs (including boundary ratios, dead rows, zero advantages); plus registration/selectability, `validate` of invalid PPO configs, "no preset uses ppo" (default-off), "default policy has no `log_std`" (zero-overhead), and an integration smoke (2 PPO updates finite, critic grads present). All green.
+
+**AC-9 — full PODS (ring buffer + cross-window M-step + `at_lr` + cosine `at_delta_floor`): rubric 5/5.**
+
+- [perrow_clip_target.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/gradients/perrow_clip_target.py), re-verified line-by-line against NablaMimic `train.py` L495-L559:
+  - `cosine_delta` (L98-116 ↔ train.py L498-501): `delta * (floor + (1-floor)*0.5*(1+cos(π·frac)))` with `frac = min(it/horizon, 1)`, disabled when `floor>=1` or `horizon<=0`. ✓
+  - `action_target` (L118-138 ↔ L502-531): `g = -∇a J` (ascent), finite-gate, per-row median clip (`row_clip_scale`, L58-72 ↔ L508-513), RMS-normalized step `η = δ / sqrt(Σ(g²·s²)/(cnt·nu) + 1e-30)` (single device, no `pmean` — correct for MIXMIMIC), `tgt = a + η·g`. ✓
+  - Ring buffer over `at_kwin` windows (L202-268 ↔ L532-535): slots `hist/goal/tgt/w` pushed at `count % k_win`; `count`/`it` advance; `nfill = min(count, kwin)`. ✓
+  - Cross-window M-step (L270-290 ↔ L539-558): `at_steps` minibatch regression steps sampling `AT_BATCH=16384` triples `(si∈[0,nfill), ti∈[0,HZ), ei∈[0,B))`, live-weighted MSE `Σ(wb·mean(err²,-1))/max(Σwb,1)`. ✓
+  - Dedicated `at_opt`: `Adam(pi.params, lr=at_lr, betas=(0.9,0.95), eps=AT_EPS=1e-8)` when `at_lr>0` (↔ train.py L420-421); `at_lr==0` reuses `opt_pi` (back-compat). `grad-norm clip 1.0` + optional `clip_grad_value_` (↔ optax chain L420). ✓
+  - `at_steps==0` → `direct_bptt_step` early return (L195), **before** any buffer allocation — zero overhead for shac and the three unchanged algos. ✓
+- Tests ([test_pods.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_pods.py), 81 cases): `cosine_delta` JAX-fp64 parity across 3 deltas × 4 floors × 6 iters (72 parametrized cases ≤1e-5), monotonic-non-increasing + cap-at-floor checks, `return_live` back-compat, config faithfulness (nablamimic: `at_steps=8, at_delta=0.03, at_kwin=1, at_lr=6e-4, at_delta_floor=0.3, act_cot_clip=3` ↔ NablaMimic `configs/base/ours.args`; shac omits PODS), end-to-end finite with `at_opt` distinct from `opt_pi` and ring buffer allocated, cross-window ring buffer (`at_kwin=3` fills all 3 slots, sampling spans `[0,3)`), `at_lr=0` reuses `opt_pi`, `at_steps=0` allocates no buffer, and the `AT_BATCH==16384` constant guard. All green.
+
+### NFR summary
+
+| NFR | Status | Evidence |
+|---|---|---|
+| NFR-1 bit-exact unchanged | met | `anchor_to_decoder=False`/`enc_hoist=False`/`at_steps=0`/`gradient!="ppo"` are the defaults; all 5 presets project bit-exact against the frozen fixture (97 flat keys each, 0 diff — verified independently via `/tmp` script + `test_algo_registry_bitexact.py`). |
+| NFR-2 fidelity ≤1e-5 fp64 | met | PPO: 7 pure functions vs JAX-fp64 refs ≤1e-5 (21 randomized cases). PODS: `cosine_delta` vs JAX-fp64 ≤1e-5 (72 cases). |
+| NFR-3 no new deps | met | `grep` of `src/` for `gymnasium`/`nablaengine`/`mujoco.mjx` imports is clean (only comment/error-string mentions in `config.py` L255/L258); `find_spec` returns `None` for all three; `torch 2.10.0+cu128` / `jax 0.12.0.1` unchanged. `assemble.py` zero-touch (mtime 2026-11-09 15:25, before the Phase-10 window). |
+| NFR-4 ≥300 tests / 0 fail | met (excluding documented flake) | Full suite independently re-run: **498 passed, 1 failed** — the lone failure is `test_scalar_alignment` (critic_fit weight jitter). Targeted new tests: **169 passed, 0 failed** (204s). See Flake handling below. |
+| NFR-5 `validate` fail-loud | met | `enc_hoist` w/o `anchor_to_decoder` raises with a hint; `at_kwin<1`, `at_lr<0`, `at_delta_floor∉[0,1]` all raise. Verified independently via `/tmp` script (0 fails) + `test_validate.py`. |
+| NFR-6 ckpt forward-compat | met | `structural_signature` includes `anchor_to_decoder` → cross-toggle resume rejected (`test_resume_cross_toggle_rejected` green); missing field in old ckpts → dataclass default `False` → loads fine. |
+| NFR-7 zero-overhead default-off | met | `anchor_dec` is a 0-shape param when off; `Policy.log_std is None` when `gradient!="ppo"` (`test_default_policy_has_no_log_std`); `at_steps=0` allocates no ring buffer (`test_at_steps_zero_no_buffer`); `enc_hoist=False` issues `HZ` per-step encodes (no precompute); no preset uses PPO. |
+| NFR-8 docs updated | met | `docs/03_migration_mapping.md`: top status line + §0 Phase-10-Batch-2 progress row + §4.5/§4.6 landed annotations. |
+
+### Flake handling (`test_scalar_alignment`)
+
+- Full suite reported 1 failure: `test_scalar_alignment.py::test_same_seed_scalar_alignment — critic weights diverged after critic_fit: 1.015e-04` (threshold 2e-5).
+- I re-ran it **standalone 5×**: runs 1, 2, 4, 5 **passed**; run 3 failed with jitter 4.647e-05. 4/5 green.
+- This is the **documented pre-existing GPU non-determinism flake** (cited in Phase 5 & Phase 7 review notes). It is **not** a Batch-2 regression:
+  - The test runs `preset_name="supermimic"` with `gradient="direct_bptt"` ([test_scalar_alignment.py L398/L404](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_scalar_alignment.py#L398-L404)) — every Batch-2 feature is inert on this path (`anchor_to_decoder=False`, `enc_hoist=False`, `at_steps=0`, non-PPO).
+  - The failing assertion ([L515](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_scalar_alignment.py#L515)) compares critic weights after `critic_fit`, which Batch 2 does **not** touch (the PPO skip of `critic_fit` is guarded by `if cfg.gradient == "ppo"`, inactive here).
+  - The jitter (1e-4 / 4.6e-5) is GPU reduction non-determinism scale, exactly the class described in the test's own docstring ([L10-L14](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/tests/test_scalar_alignment.py#L10-L14)).
+- Per the project's flake-exclusion protocol (documented in `tasks.md` and prior review notes: standalone 3× green ⇒ non-regression, not counted as FAIL), this is excluded. Batch-2-relevant correctness is **498/0**, well above the ≥300/0 threshold.
+
+### Change-set audit (mtime window 2026-11-11 14:45 → 16:17)
+
+The implementer's claimed file list is accurate, with **three in-scope omissions** I discovered via the mtime sweep — all confirmed legitimate, none out-of-scope:
+
+1. [mimicore/motion.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/mimicore/motion.py) (mtime 14:59) — new `anchor_rel_6d` method, the AC-6 tail prerequisite (spec FR-3/A4). A new method, not a `goal()` edit, so `goal_dim` is unchanged for default-off. **In-scope.**
+2. [rl/checkpoint.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/checkpoint.py) (mtime 14:59) — `structural_signature` gains `anchor_to_decoder` (AC-6 checkpoint gate, NFR-6). **In-scope.**
+3. [rl/cuda_graph_runner.py](file:///home/lyenbot/workspace/MOTION/MIMIC/MIXMIMIC/src/tasks/tracking/rl/cuda_graph_runner.py) (mtime 15:00) — the `_goal(f, R)` call-site was updated for the new anchor-tail-aware `_goal` signature (passes `env.state()[1]` as `R`). The file inherits `_goal`/`update_goal_norm` from `EagerRunner`, which handle the tail conditionally, so no new Batch-2 logic lives here — only the required call-site sync. **In-scope.**
+
+No other `src/`/`tests/`/`docs` source files (excluding `__pycache__`) were modified in the window. `assemble.py` is zero-touch. No out-of-scope edits found.
+
+### Findings
+
+No actionable findings. One observation (not a defect): the implementer's claimed file list omitted the three files above; all three are in-scope prerequisites/call-sites for AC-6, so the omission is a documentation gap, not a scope violation.
+
+### Verification commands I ran (do not trust the implementer — re-ran myself)
+
+1. Independent read-only verification script (`/tmp`, 0 fails): fixture is 97 flat keys per algo and bit-exact for all 5; per-algo overrides project correctly (nablamimic `anchor_to_decoder=True/enc_hoist=True/gradient=perrow_clip_target/at_steps=8/at_lr=6e-4/at_delta_floor=0.3/at_kwin=1`; shac counter-overrides back to base; 3 unchanged algos at defaults); `DEFERRED_FLAGS` for both presets contain only `exact_sim` + `curve alignment` and none of the landed Batch-2/Batch-1 item names; `ppo` registered and selectable but used by no preset; `validate` fail-loud for `enc_hoist` w/o `anchor_to_decoder` and the `at_kwin`/`at_lr`/`at_delta_floor` bounds.
+2. Targeted test run: `tests/test_anchor_to_decoder.py tests/test_enc_hoist.py tests/test_ppo_equiv.py tests/test_pods.py tests/test_registry.py tests/test_algo_registry_base.py tests/test_algo_registry_bitexact.py tests/test_presets.py` → **169 passed, 0 failed** (203.8s).
+3. Full suite: `python -m pytest tests/ -q` → **498 passed, 1 failed** (581.5s); the 1 failure is the documented `test_scalar_alignment` flake, re-run standalone 5× (4 green).
+
+**Score: AC-8 = 5, AC-9 = 5. Both meet the ≥4 threshold. PASS.**
+
+---
+
+## R2 read-only confirmation
+
+- I did **not** modify any `src/`, `tests/`, `docs/`, or fixture file. The only repo file I touched is this `review.md` (append-only — R1 is preserved verbatim above). Helper scripts and logs live in `/tmp/` (`/tmp/r2_brief.md`, `/tmp/r2_targeted.log`, `/tmp/r2_full.log`), outside the repo.
+- I did not take the implementer's `tasks.md` Evidence lines on trust: every math claim was re-verified by reading the cited MIXMIMIC code **and** cross-checking against the NablaMimic source (`src/nablamimic/ppo.py`, `src/nablamimic/train.py` L495-L559, `configs/base/ours.args`, `configs/base/shac.args`), and every green-test claim was re-confirmed by running the tests myself.

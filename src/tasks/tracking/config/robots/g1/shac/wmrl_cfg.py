@@ -20,3 +20,5 @@ class ShacWMRLCfg(NablaMimicWMRLCfg):
     act_cot_clip: float | None = None
     at_steps: int = 0
     at_delta: float = 0.0
+    at_lr: float = 0.0               # Phase 10 B2: shac omits the dedicated regression lr (reuse opt_pi)
+    at_delta_floor: float = 1.0      # Phase 10 B2: shac: no delta anneal

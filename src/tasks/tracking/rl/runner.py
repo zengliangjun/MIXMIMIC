@@ -92,7 +92,9 @@ class EagerRunner:
         # sim obs_hist buffer (L170), the imagined Policy (L116), sample_starts
         # (L455/L462), and eprobe (L302).
         self.K, self.Hh, self.HZ = c.goal_frames, mdp.obs_cfg.hist, c.horizon
-        GOAL_DIM = motion.goal_dim(self.K)
+        # Phase 10 B2 / AC-6: +6 anchor-relative orientation tail to the goal when
+        # anchor_to_decoder is on (NablaMimic env.goal_dim = FUTURE*GOAL_FRAME_DIM + 6).
+        GOAL_DIM = motion.goal_dim(self.K) + (6 if c.anchor_to_decoder else 0)
         CRITIC_IN = inv_dim(J) + mdp.critic_extra + GOAL_DIM
 
         # feet for the contact reward (weight 0 by default; kept so mdp.reward matches the oracle)
@@ -120,7 +122,9 @@ class EagerRunner:
         self.gradient = get_gradient(c.gradient)(c)
         ref_skip = policy_ref_skip_cfg(spec) if c.pi_ref_skip else None
         self.pi = Policy(mdp.obs_dim, GOAL_DIM, J, hist=self.Hh, enc_hidden=tuple(c.enc_hidden),
-                         dec_hidden=tuple(c.dec_hidden), ref_skip=ref_skip, amp=self.amp_dtype,
+                         dec_hidden=tuple(c.dec_hidden), ref_skip=ref_skip,
+                         anchor_to_decoder=c.anchor_to_decoder,
+                         stochastic=(c.gradient == "ppo"), amp=self.amp_dtype,
                          no_sync=c.no_sync).to(device)
         self.critic = Critic(CRITIC_IN, amp=self.amp_dtype, no_sync=c.no_sync).to(device)
         # ---- policy EMA (Phase 6): collect / train use the live ``self.pi``; ``pi_avg``
@@ -316,7 +320,7 @@ class EagerRunner:
             o = penv.observe()
             hist = (o.unsqueeze(1).repeat(1, Hh, 1) if hist is None
                     else torch.cat((hist[:, 1:], o.unsqueeze(1)), 1))
-            a = pi(hist, m.goal(penv.f, K))
+            a = pi(hist, self._goal(penv.f, penv.state()[1]))
             alive = ~penv.done_eval.clone()
             f_now = penv.f.clone()
             out = penv.step(a)
@@ -424,13 +428,22 @@ class EagerRunner:
         e = e.mean(-1)
         return (e * mask).sum() / s1.shape[0], e[:, -1]
 
+    def _goal(self, f, R):
+        """Policy/critic goal: reference future frames, plus the 6-D anchor tail
+        (``anchor_rel_6d(R, f)``) when ``anchor_to_decoder`` is on. Off →
+        ``motion.goal`` alone (byte-identical)."""
+        g = self.motion.goal(f, self.K)
+        if self.cfg.anchor_to_decoder:
+            g = torch.cat((g, self.motion.anchor_rel_6d(R, f)), -1)
+        return g
+
     def _imag_step(self, S, o_hist, a_prev, f, xi, xi_n, g, z=None):
         a = self.pi(o_hist, g, z)
         S1 = self.dynamics.step(S, a, a_prev, xi_n)
         f1 = f + 1
         o1 = self.mdp.add_noise(self.mdp.obs(S1, a, xi, f1))
         o_hist = torch.cat((o_hist[:, 1:], o1.unsqueeze(1)), 1)
-        return S1, a, o_hist, f1, self.motion.goal(f1, self.K)
+        return S1, a, o_hist, f1, self._goal(f1, S1[1])
 
     def _reward_term(self, S, f, a, a_prev):
         r = self.mdp.reward(S, f, a, a_prev, w_contact=self.cfg.contact_reward)
@@ -528,13 +541,21 @@ class EagerRunner:
             o_hist = self.mdp.obs(unflatten_state(h["s"]), h["a_prev"], h["xi"], h["f"])
         o_hist = self.mdp.add_noise(o_hist)
         self._set_requires_grad(self.wm, False)
-        self._set_requires_grad(self.critic, False)
+        # PPO (AC-8) co-updates the critic inside gradient.process, so its grads
+        # stay live here; every other recipe freezes the critic and fits it
+        # separately afterward (byte-identical to pre-B2 for the non-PPO path).
+        if cfg.gradient != "ppo":
+            self._set_requires_grad(self.critic, False)
         B = cfg.pi_batch
-        g0 = self.motion.goal(f, self.K)
+        g0 = self._goal(f, S[1])
         g = g0
         S0 = S
         Z = None
-        if cfg.batch_goal_enc:  # encode all H x B goals at once, off the serial chain (instantTrack L509-512)
+        if cfg.batch_goal_enc or cfg.enc_hoist:  # Phase 10 B2 / AC-7: hoist encoder off the serial chain
+            # enc_hoist is the NablaMimic-named flag (requires anchor_to_decoder);
+            # batch_goal_enc is the generic instantTrack flag. Both produce the same
+            # numerically-identical precompute: sample_valid_starts guarantees
+            # f + HZ <= clip_end, so F[t] = f + t exactly matches each step's frame.
             F = f.unsqueeze(0) + torch.arange(self.HZ, device=f.device, dtype=f.dtype).unsqueeze(1)
             G_all = self.motion.goal(F.flatten(), self.K).view(self.HZ, B, -1)
             Z = self.pi.encode(G_all)
@@ -554,21 +575,42 @@ class EagerRunner:
         J, c_t, c = actor_objective(r, d, v_boot, cfg.gamma, loop_cumprod=self.capturable)
         r_sum = (c_t * r).detach().sum(0)
         rews, dones = r.detach(), d.detach()
+        data = {"J": J, "As": As, "Hs": Hs, "Gs": Gs}
+        if cfg.gradient == "ppo":
+            # Phase 10 B2 / AC-8: hand the PPO processor the per-step critic
+            # input stack + rollout-time values (detached) so it can run GAE +
+            # the clipped value loss. The imagined actions As are the policy
+            # means (== mu_old). Built under no_grad; the critic grads stay live
+            # (not frozen above) so the processor can backprop into the critic.
+            with torch.no_grad():
+                S_c = tuple(torch.cat((S0[i].unsqueeze(0), torch.stack([St[i].detach() for St in Ss])), 0).flatten(0, 1) for i in range(6))
+                f_c = torch.cat((s["f"].unsqueeze(0), torch.stack(Fs)), 0).flatten()
+                g_c = torch.cat((g0.unsqueeze(0), torch.stack(Gs)), 0).flatten(0, 1)
+                xi_c = xi_n.unsqueeze(0).expand(self.HZ + 1, -1, -1).flatten(0, 1)
+                X = self._critic_input(S_c, f_c, xi_c, g_c).view(self.HZ + 1, B, -1)
+                self.critic.norm.update(X)
+                V_old = self.critic(X).detach()
+            data.update(rews=rews, dones=dones, X=X, V_old=V_old)
         # policy-gradient step delegated to the registry-selected processor
         # (direct_bptt reproduces the block below verbatim; perrow_clip_target
-        # does per-row action-gradient clipping + a supervised target regression).
-        loss, gn = self.gradient.process(
-            self, {"J": J, "As": As, "Hs": Hs, "Gs": Gs})
+        # does per-row action-gradient clipping + a supervised target regression;
+        # ppo does the clipped surrogate + value clip + entropy over minibatches).
+        loss, gn = self.gradient.process(self, data)
         self._set_requires_grad(self.wm, True)
         self._set_requires_grad(self.critic, True)
-        # ---------------- critic: GAE(lambda) targets over the imagined transitions ----------------
-        with torch.no_grad():
-            S_c = tuple(torch.cat((S0[i].unsqueeze(0), torch.stack([St[i].detach() for St in Ss])), 0).flatten(0, 1) for i in range(6))
-            f_c = torch.cat((s["f"].unsqueeze(0), torch.stack(Fs)), 0).flatten()
-            g_c = torch.cat((g0.unsqueeze(0), torch.stack(Gs)), 0).flatten(0, 1)
-            xi_c = xi_n.unsqueeze(0).expand(self.HZ + 1, -1, -1).flatten(0, 1)
-            X = self._critic_input(S_c, f_c, xi_c, g_c).view(self.HZ + 1, B, -1)
-        v_loss = self.critic_fit(X, rews, dones)
+        if cfg.gradient == "ppo":
+            # PPO already updated the critic inside process (clipped value loss);
+            # skip the separate GAE critic fit to avoid a double update.
+            v_loss = torch.zeros((), device=J.device)
+        else:
+            # ---------------- critic: GAE(lambda) targets over the imagined transitions ----------------
+            with torch.no_grad():
+                S_c = tuple(torch.cat((S0[i].unsqueeze(0), torch.stack([St[i].detach() for St in Ss])), 0).flatten(0, 1) for i in range(6))
+                f_c = torch.cat((s["f"].unsqueeze(0), torch.stack(Fs)), 0).flatten()
+                g_c = torch.cat((g0.unsqueeze(0), torch.stack(Gs)), 0).flatten(0, 1)
+                xi_c = xi_n.unsqueeze(0).expand(self.HZ + 1, -1, -1).flatten(0, 1)
+                X = self._critic_input(S_c, f_c, xi_c, g_c).view(self.HZ + 1, B, -1)
+            v_loss = self.critic_fit(X, rews, dones)
         return loss, v_loss.detach(), (r_sum / self.HZ / R.MAX_STEP_REWARD).mean(), gn, c.mean().detach()
 
     def critic_fit(self, X, rews, dones):
@@ -602,9 +644,9 @@ class EagerRunner:
             fresh = self.env.ep_step == 0
             self.obs_hist = torch.where(fresh[:, None, None], o.unsqueeze(1).expand_as(self.obs_hist),
                                         torch.cat((self.obs_hist[:, 1:], o.unsqueeze(1)), 1))
-            g = self.motion.goal(self.env.f, self.K)
+            g = self._goal(self.env.f, self.env.state()[1])
             self.pi.obs_norm.update(o)
-            self.pi.goal_norm.update(g)
+            self.pi.update_goal_norm(g)
             a = self.pi(self.obs_hist, g)
             a = torch.clamp(a + c.action_noise * torch.randn_like(a), -20, 20)
             out = self.env.step(a)
@@ -753,7 +795,7 @@ class EagerRunner:
             fresh = env.ep_step == 0
             self.obs_hist = torch.where(fresh[:, None, None], o.unsqueeze(1).expand_as(self.obs_hist),
                                         torch.cat((self.obs_hist[:, 1:], o.unsqueeze(1)), 1))
-            g = self.motion.goal(env.f, self.K)
+            g = self._goal(env.f, env.state()[1])
             a = self.pi(self.obs_hist, g)          # no action noise in eval
             out = env.step(a)
             done = out["done"]

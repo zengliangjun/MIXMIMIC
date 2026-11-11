@@ -24,3 +24,5 @@ class ShacEnvRLCfg(NablaMimicEnvRLCfg):
     pi_ref_skip: bool = False
     pi_ema: float = 0.0
     actor_ema_warmup: bool = False
+    anchor_to_decoder: bool = False        # Phase 10 B2: shac omits --anchor-to-decoder
+    enc_hoist: bool = False                # Phase 10 B2: shac omits --enc_hoist

@@ -12,19 +12,26 @@ Faithful port of two pieces of NablaMimic (source lines cited inline):
   (``eta = delta / sqrt(mean(g^2 * action_scale^2))``) and return
   ``target = a + eta * g``.
 
-The full PODS machinery (ring buffer over past windows, M regression steps that
-sample across windows, cosine-annealed delta) is DEFERRED (spec Q2 / §3.2). This
-module lands the core math (numerically on-par with the jax reference, AC-4) and
-a minimal one-step supervised regression that runs end-to-end and stays finite.
-``kappa is None`` disables row clipping; ``at_steps == 0`` degenerates to the
-direct BPTT update (spec F3.2).
+Phase 10 B2 (AC-9) lands the **full PODS machinery** here: a ring buffer over
+the last ``at_kwin`` windows, ``at_steps`` regression minibatch steps that sample
+across windows, a dedicated regression Adam (``at_lr``), and a cosine-annealed
+delta (``at_delta_floor``) — ported from ``train.py`` L495-559 (lines cited
+inline). ``kappa is None`` disables row clipping; ``at_steps == 0`` degenerates
+to the direct BPTT update (spec F3.2) and stays byte-exact (NFR-1).
 """
 
 from __future__ import annotations
 
+import math
+
 import torch
 
 from mimicore.registry import register_gradient
+
+# NablaMimic train.py L65: samples per action-target regression minibatch, and
+# the epsilon of its dedicated Adam (betas (0.9, 0.95) — train.py L421).
+AT_BATCH = 16384
+AT_EPS = 1e-8
 
 
 # --------------------------------------------------------------------------- core math
@@ -88,16 +95,33 @@ def clip_rows_to_median(x: torch.Tensor, kappa: float | None) -> torch.Tensor:
     return _ClipRowsToMedian.apply(x, float(kappa))
 
 
+def cosine_delta(delta: float, floor: float, it: int, horizon: int) -> float:
+    """Cosine-annealed PODS step (train.py L498-501).
+
+    ``frac = min(it / horizon, 1)``; returns
+    ``delta * (floor + (1 - floor) * 0.5 * (1 + cos(pi * frac)))``.
+    ``floor >= 1.0`` or ``horizon <= 0`` returns ``delta`` unchanged (off).
+    Unit-tested vs a JAX reference in ``tests/test_pods.py`` (NFR-2, fp64).
+    """
+    if floor >= 1.0 or horizon <= 0:
+        return float(delta)
+    frac = min(int(it) / int(horizon), 1.0)
+    return float(delta) * (floor + (1.0 - floor) * 0.5 * (1.0 + math.cos(math.pi * frac)))
+
+
 def action_target(a: torch.Tensor, g: torch.Tensor, kappa: float | None,
-                  delta: float, action_scale) -> torch.Tensor:
-    """RMS-normalized action target (port of ``train.py`` L502-531, core only).
+                  delta: float, action_scale, return_live: bool = False):
+    """RMS-normalized action target (port of ``train.py`` L502-531).
 
     ``a``, ``g``: ``(..., nu)``; ``g`` is the ascent direction (``-dJ/da``).
     Finite-gates ``g``, optionally clips it per-row, then
     ``eta = delta / sqrt(ss / cnt + 1e-30)`` with
     ``ss = sum(live * g^2 * action_scale^2)`` and
     ``cnt = max(sum(live), 1) * nu`` (single-device: no ``pmean``), returning
-    ``target = a + eta * g``. The ring-buffer write / M-step sampling is deferred.
+    ``target = a + eta * g``. When ``return_live`` is True, also returns the
+    per-row live mask ``(row_norm > 0)`` used as the regression sample weight
+    ``w`` in the ring buffer (train.py L506 / L534). Default ``return_live=False``
+    keeps the scalar-tensor return (AC-4 parity test unaffected).
     """
     # train.py L503-504: zero non-finite entries before any norm / median
     g = torch.where(torch.isfinite(g), g, torch.zeros_like(g))
@@ -110,93 +134,157 @@ def action_target(a: torch.Tensor, g: torch.Tensor, kappa: float | None,
     ss = (live.unsqueeze(-1) * g * g * s2).sum()
     cnt = live.sum().clamp(min=1.0) * g.shape[-1]
     eta = delta / torch.sqrt(ss / cnt + 1e-30)
-    return a + eta * g
+    tgt = a + eta * g
+    return (tgt, live) if return_live else tgt
 
 
 # --------------------------------------------------------------------------- processor
 @register_gradient("perrow_clip_target")
 class PerRowClipThenTarget:
-    """Action-target gradient recipe: clip dJ/da per-row, build a target, regress.
+    """Action-target gradient recipe: clip dJ/da per-row, build targets, regress (AC-9).
 
-    ``process`` reads the imagined rollout off ``data`` (``J``, ``As``, ``Hs``,
-    ``Gs`` — built by the runner's ``policy_update``), computes the per-step
-    ascent direction ``-dJ/da``, turns it into a target with :func:`action_target`,
-    and takes supervised regression step(s) on the policy (targets detached, so
-    no simulator in the backward pass). Full PODS ring-buffer / cross-window
-    M-step sampling is deferred (spec Q2); here each step regresses the *current*
-    imagined batch, which is enough to run end-to-end and stay finite.
+    Phase 10 B2 lands the **full PODS machinery** ported from
+    ``NablaMimic/src/nablamimic/train.py`` L495-559:
+
+    * a **ring buffer** over the last ``at_kwin`` windows storing
+      ``(tgt, hist, goal, w)`` per window (L532-535);
+    * ``at_steps`` regression minibatch steps that **sample across windows**
+      (``si ~ [0, nfill)``, ``ti ~ [0, HZ)``, ``ei ~ [0, B)``), ``AT_BATCH``
+      samples each (L542-546);
+    * a **dedicated regression Adam** ``at_opt`` (lr ``at_lr``, betas
+      ``(0.9, 0.95)``, eps ``1e-8``) when ``at_lr > 0`` — otherwise ``opt_pi``
+      is reused (L421, back-compat);
+    * a **cosine-annealed delta** when ``at_delta_floor < 1.0`` (L498-501).
+
+    The target is ``tgt = a_pi + eta * (-dJ/da)`` (RMS-normalized ascent step,
+    :func:`action_target`); the regression loss is the live-weighted mean
+    squared setpoint error (L537, L548-550). ``at_steps == 0`` degenerates to
+    the direct BPTT update (spec F3.2) — every preset with ``at_steps == 0``
+    (supermimic / instanttrack / blinkmimic / shac) stays byte-exact (NFR-1),
+    and the ring buffer is never allocated (NFR-7 zero-overhead).
     """
 
     def __init__(self, cfg):
         self.cfg = cfg
+        self._kwin = max(int(cfg.at_kwin), 1)
+        self._count = 0        # windows ever pushed (-> slot = count % kwin)
+        self._it = 0           # AT-update count (-> cosine anneal fraction)
+        self._buf = None       # lazily allocated: dict of (kwin, HZ, B, ...) tensors
+        self.at_opt = None     # dedicated regression Adam (at_lr > 0)
+
+    # -- effective delta with optional cosine anneal (train.py L498-501) --------
+    def _effective_delta(self) -> float:
+        return cosine_delta(float(self.cfg.at_delta), float(self.cfg.at_delta_floor),
+                            self._it, int(self.cfg.lr_decay_iters))
+
+    def _ensure_buf(self, HZ: int, B: int, nu: int, h_shape: tuple,
+                    goal_dim: int, device, dtype) -> None:
+        if self._buf is not None:
+            return
+        kw = self._kwin
+        self._buf = {
+            "tgt": torch.zeros((kw, HZ, B, nu), device=device, dtype=dtype),
+            "hist": torch.zeros((kw, HZ, B, *h_shape), device=device, dtype=dtype),
+            "goal": torch.zeros((kw, HZ, B, goal_dim), device=device, dtype=dtype),
+            "w": torch.zeros((kw, HZ, B), device=device, dtype=dtype),
+        }
 
     def process(self, runner, data) -> tuple[torch.Tensor, torch.Tensor]:
         cfg = self.cfg
         J = data["J"]
         if cfg.at_steps == 0:
-            # degenerate: pure direct BPTT (spec F3.2) — no clip, no target.
-            # Lazy import avoids a package import cycle at module-load time.
+            # degenerate: pure direct BPTT (spec F3.2) — no clip, no target, no
+            # buffer allocation. Byte-exact for the 4 presets that keep
+            # at_steps == 0 (NFR-1 / NFR-7). Lazy import avoids a package cycle.
             from tasks.tracking.gradients.direct_bptt import direct_bptt_step
             return direct_bptt_step(runner, J)
+
+        import torch.nn as nn
 
         As = data["As"]   # list[Tensor (B, nu)] — imagined actions, graph -> pi
         Hs = data["Hs"]   # list[Tensor (B, Hh, obs_dim)] — policy input per step
         Gs = data["Gs"]   # list[Tensor (B, goal_dim)] — policy goal per step
         kappa = cfg.act_cot_clip
-        delta = float(cfg.at_delta)
         action_scale = getattr(runner.env, "alpha", None)
         if action_scale is None:
             action_scale = 1.0
+        # w_err = env.action_scale (train.py L537); scales the setpoint-radian error
+        w_err = action_scale if torch.is_tensor(action_scale) else float(action_scale)
 
         # 1. ascent direction per step: g_t = -d(loss)/da_t, loss = -J.mean().
-        #    NOTE: dJ/da is taken unclipped here; the per-row clip is applied to
-        #    the *detached* ascent direction inside action_target (via
-        #    row_clip_scale). Since the target-building / regression path is
-        #    fully detached from the rollout graph, clipping the detached g_t is
-        #    mathematically identical to inserting clip_rows_to_median into the
-        #    action graph (the autograd.Function in this module) for the purpose
-        #    of building the target — both yield target = a + eta * clip(-dJ/da).
-        #    clip_rows_to_median is the reference implementation parity-tested
-        #    against the jax reference in tests/test_gradient_equiv.py (AC-4).
+        #    The per-row clip is applied to the *detached* ascent direction inside
+        #    action_target (via row_clip_scale). clip_rows_to_median is the
+        #    reference implementation parity-tested in tests/test_gradient_equiv.py.
         loss = -J.mean()
         grads = torch.autograd.grad(loss, As, retain_graph=False, allow_unused=True)
+        delta = self._effective_delta()
+        self._it += 1  # cosine anneal advances per AT update (train.py L535)
 
-        # 2. per-step targets (detach: the regression must not backprop through the
-        #    rollout / simulator — only through the policy head).
-        tgt_list, h_list, g_list = [], [], []
+        # 2. per-step targets + live mask (detach: no simulator in the backward).
+        tgt_list, h_list, g_list, w_list = [], [], [], []
         for a_t, h_t, goal_t, grad_t in zip(As, Hs, Gs, grads):
             if grad_t is None:
                 continue
             g_t = (-grad_t).detach()
-            tgt = action_target(a_t.detach(), g_t, kappa, delta, action_scale).detach()
-            tgt_list.append(tgt)
+            tgt, live = action_target(a_t.detach(), g_t, kappa, delta, w_err, return_live=True)
+            tgt_list.append(tgt.detach())
             h_list.append(h_t.detach())
             g_list.append(goal_t.detach())
+            w_list.append(live.detach())
 
         if not tgt_list:
-            # no live action gradients (e.g. all-zero cotangent): keep the loop
-            # alive without a parameter update (finite, no-op).
+            # no live action gradients: keep the loop alive without a param update.
             return loss.detach(), torch.zeros((), device=J.device)
 
-        tgt_all = torch.cat(tgt_list, 0)
-        h_all = torch.cat(h_list, 0)
-        goal_all = torch.cat(g_list, 0)
-        w_err = action_scale if torch.is_tensor(action_scale) else 1.0
+        # stack the current window: (HZ, B, ...)
+        tgt_cur = torch.stack(tgt_list)
+        h_cur = torch.stack(h_list)
+        goal_cur = torch.stack(g_list)
+        w_cur = torch.stack(w_list)
+        HZ, B, nu = tgt_cur.shape
 
-        # 3. supervised regression step(s) on the policy (deferred: cross-window
-        #    ring-buffer sampling; we regress the current imagined batch).
-        import torch.nn as nn
+        # 3. push into the ring buffer at slot (count % kwin) (train.py L532-535)
+        self._ensure_buf(HZ, B, nu, tuple(h_cur.shape[2:]), goal_cur.shape[-1],
+                         tgt_cur.device, tgt_cur.dtype)
+        j = self._count % self._kwin
+        self._buf["tgt"][j] = tgt_cur
+        self._buf["hist"][j] = h_cur
+        self._buf["goal"][j] = goal_cur
+        self._buf["w"][j] = w_cur
+        self._count += 1
+        nfill = min(self._count, self._kwin)
 
+        # 4. dedicated regression Adam (at_lr > 0) else reuse opt_pi (train.py L421).
+        #    at_opt is NOT in the runner's (opt_wm, opt_pi, opt_v) LR-schedule
+        #    tuple (runner.py L733) -> its lr is never overwritten by the runner.
+        if float(cfg.at_lr) > 0.0 and self.at_opt is None:
+            self.at_opt = torch.optim.Adam(runner.pi.parameters(), lr=float(cfg.at_lr),
+                                           betas=(0.9, 0.95), eps=AT_EPS)
+        opt = self.at_opt if self.at_opt is not None else runner.opt_pi
+
+        # 5. M cross-window minibatch regression steps (train.py L539-558): sample
+        #    AT_BATCH triples (window, step, env) across the nfill filled windows.
+        buf_t, buf_h, buf_g, buf_w = (self._buf["tgt"], self._buf["hist"],
+                                      self._buf["goal"], self._buf["w"])
         reg_loss = loss.detach()  # last-resort reporting value
         gn = torch.zeros((), device=J.device)
         for _ in range(int(cfg.at_steps)):
-            runner.opt_pi.zero_grad(set_to_none=True)
-            pred = runner.pi(h_all, goal_all)
-            reg_loss = ((pred - tgt_all) * w_err).pow(2).mean()
+            si = torch.randint(0, nfill, (AT_BATCH,), device=J.device)
+            ti = torch.randint(0, HZ, (AT_BATCH,), device=J.device)
+            ei = torch.randint(0, B, (AT_BATCH,), device=J.device)
+            hb = buf_h[si, ti, ei]
+            gb = buf_g[si, ti, ei]
+            yb = buf_t[si, ti, ei]
+            wb = buf_w[si, ti, ei]
+            opt.zero_grad(set_to_none=True)
+            pred = runner.pi(hb, gb)
+            # train.py L548-550: live-weighted mean squared setpoint error
+            per = wb * ((pred - yb) * w_err).pow(2).mean(-1)
+            reg_loss = per.sum() / wb.sum().clamp(min=1.0)
             reg_loss.backward()
             gn = nn.utils.clip_grad_norm_(runner.pi.parameters(), 1.0)
             if cfg.pi_clip_value > 0:
                 nn.utils.clip_grad_value_(runner.pi.parameters(), cfg.pi_clip_value)
             if torch.isfinite(gn):
-                runner.opt_pi.step()
+                opt.step()
         return reg_loss.detach(), gn.detach()

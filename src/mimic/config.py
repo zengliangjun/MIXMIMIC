@@ -63,6 +63,9 @@ class AlgorithmPreset:
     act_cot_clip: float | None = None  # per-row action-cotangent clip kappa (None: off) — Phase 3 NablaMimic
     at_steps: int = 0                  # action-target regression steps/update (0: degenerate to direct) — Phase 3
     at_delta: float = 0.0              # action-target RMS step size delta — Phase 3
+    at_kwin: int = 1                   # Phase 10 B2: PODS ring-buffer window count K (source action_target[1])
+    at_lr: float = 0.0                 # Phase 10 B2: dedicated action-target regression Adam lr (0.0 = reuse opt_pi)
+    at_delta_floor: float = 1.0        # Phase 10 B2: cosine-anneal floor for at_delta (1.0 = no anneal)
     pi_lr_mult: float = 1.0
     lr_decay_iters: int = 250_000     # cosine LR horizon
     lr_decay_ret: float = 0.0         # Phase 6: trigger pi-LR ramp when training return reaches this (0 = off)
@@ -89,6 +92,8 @@ class AlgorithmPreset:
     term_penalty: tuple[float, float, float] | None = None  # (W, DZ0, DTILT0) smooth termination penalty; None = off
     reset_sampling: str = "supermimic"     # "supermimic" (return-weighted 1 s bins) | "uniform"
     uniform_over: str = "bins"             # uniform reset part over "bins" (1 s) | "frames"
+    anchor_to_decoder: bool = False        # Phase 10 B2: route goal anchor-orientation tail to decoder (source --anchor-to-decoder)
+    enc_hoist: bool = False                # Phase 10 B2: hoist goal encoder off the rollout (source --enc_hoist); needs anchor_to_decoder
     # ---- play / eval ----
     play: bool = False                # eval_mode: no DR / obs-noise / push, no auto-reset
     # ---- systems ----
@@ -318,6 +323,17 @@ def validate(cfg: AlgorithmPreset) -> None:
             raise ValueError(
                 "term_penalty must be None or a 3-tuple of finite floats "
                 f"(W, DZ0, DTILT0), got {tp!r}")
+    # ---- Phase 10 Batch 2: action-target recipe + policy arch validation (fail-loud) ----
+    if cfg.at_kwin < 1:
+        raise ValueError(f"at_kwin must be >= 1, got {cfg.at_kwin}")
+    if cfg.at_lr < 0:
+        raise ValueError(f"at_lr must be >= 0, got {cfg.at_lr}")
+    if not (0.0 <= cfg.at_delta_floor <= 1.0):
+        raise ValueError(f"at_delta_floor must be in [0.0, 1.0], got {cfg.at_delta_floor}")
+    if cfg.enc_hoist and not cfg.anchor_to_decoder:
+        raise ValueError(
+            "enc_hoist requires anchor_to_decoder=True (the hoisted encoder only "
+            "sees the reference goal; the anchor tail is routed straight to the decoder)")
     # ---- checkpoint io mutex (Phase 2) ----
     if cfg.resume and cfg.play:
         raise ValueError("resume (continue training) and play (eval) are mutually exclusive")

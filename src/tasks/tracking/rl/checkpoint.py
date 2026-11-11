@@ -205,6 +205,7 @@ def structural_signature(cfg) -> tuple:
         tuple(cfg.dec_hidden),
         bool(cfg.wm_structured),
         bool(cfg.pi_ref_skip),
+        bool(cfg.anchor_to_decoder),  # Phase 10 B2 / AC-6: goal width +6 when on
         cfg.backend,
         cfg.dynamics,
         cfg.gradient,

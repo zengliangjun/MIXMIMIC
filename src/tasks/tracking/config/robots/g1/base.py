@@ -101,6 +101,9 @@ class BaseEnvRLCfg:
     reset_sampling: str = "supermimic"
     uniform_over: str = "bins"
     actor_ema_warmup: bool = False
+    # ---- Phase 10 Batch 2: policy-architecture knobs (default-off → bit-exact) ----
+    anchor_to_decoder: bool = False
+    enc_hoist: bool = False
 
 
 @dataclass
@@ -142,3 +145,6 @@ class BaseWMRLCfg:
     act_cot_clip: float | None = None
     at_steps: int = 0
     at_delta: float = 0.0
+    at_kwin: int = 1                 # Phase 10 B2: PODS ring-buffer window count K (source action_target[1])
+    at_lr: float = 0.0               # Phase 10 B2: dedicated regression Adam lr (0.0 = reuse opt_pi, back-compat)
+    at_delta_floor: float = 1.0      # Phase 10 B2: cosine-anneal floor for at_delta (1.0 = no anneal)

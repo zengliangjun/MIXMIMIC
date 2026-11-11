@@ -159,6 +159,7 @@ class Policy(nn.Module):
 
     def __init__(self, obs_dim: int, goal_dim: int, act_dim: int, hist: int = 10, z_dim: int = 32,
                  enc_hidden=(2048, 1024, 512, 256), dec_hidden=(2048, 1024, 512, 256), ref_skip=None,
+                 anchor_to_decoder: bool = False, stochastic: bool = False,
                  amp: torch.dtype | None = None, no_sync: bool = False):  # fmt: skip
         super().__init__()
         self.hist = hist
@@ -168,19 +169,41 @@ class Policy(nn.Module):
             self.ref_off = ref_skip[0]
             self.register_buffer("ref_q0", torch.tensor(ref_skip[1], dtype=torch.float32))
             self.register_buffer("ref_alpha", torch.tensor(ref_skip[2], dtype=torch.float32))
-        self.enc = mlp(goal_dim, list(enc_hidden), z_dim)
-        self.dec = mlp(z_dim + obs_dim * hist, list(dec_hidden), act_dim)
+        # Phase 10 B2 / AC-6 (anchor_to_decoder): the goal's last 6 dims
+        # (anchor-relative root orientation, NablaMimic env.GOAL_ANCHOR) bypass the
+        # encoder + goal_norm and feed the decoder directly. ``anchor_k==0`` →
+        # byte-identical to the pre-B2 architecture.
+        self.anchor_k = 6 if anchor_to_decoder else 0
+        ref_goal_dim = goal_dim - self.anchor_k
+        self.enc = mlp(ref_goal_dim, list(enc_hidden), z_dim)
+        self.dec = mlp(z_dim + obs_dim * hist + self.anchor_k, list(dec_hidden), act_dim)
+        if self.anchor_k:
+            # zero marker param (never trained): matches NablaMimic nets.actor_init
+            # p["anchor_dec"]; signals the decoder to expect the anchor tail.
+            self.anchor_dec = nn.Parameter(torch.zeros(self.anchor_k))
+        else:
+            self.anchor_dec = None
         with torch.no_grad():
             self.dec[-1].weight.mul_(0.01)
             self.dec[-1].bias.zero_()
         self.obs_norm = RunningNorm(obs_dim, no_sync=no_sync)
-        self.goal_norm = RunningNorm(goal_dim, no_sync=no_sync)
+        self.goal_norm = RunningNorm(ref_goal_dim, no_sync=no_sync)
+        # Phase 10 B2 / AC-8 (PPO): state-independent Gaussian log-std. Present
+        # only when the gradient recipe is PPO (``stochastic=True``); absent
+        # otherwise so ``pi.parameters()`` — and every optimizer built on it —
+        # is byte-identical to the pre-B2 deterministic policy (NFR-7). init 0
+        # = log(init_std 1.0), matching NablaMimic ``ppo.py`` L149.
+        self.log_std = nn.Parameter(torch.zeros(act_dim)) if stochastic else None
 
     def forward(self, obs_hist: torch.Tensor, goal: torch.Tensor, z: torch.Tensor | None = None) -> torch.Tensor:
         o = self.obs_norm(obs_hist).flatten(-2)
         if z is None:
-            z = self.encode(goal)
-        a = run_mlp(self.dec, torch.cat((z, o), -1), self.amp)
+            z = self.encode(goal[..., :-self.anchor_k] if self.anchor_k else goal)
+        if self.anchor_k:
+            dec_in = torch.cat((z, o, goal[..., -self.anchor_k:]), -1)
+        else:
+            dec_in = torch.cat((z, o), -1)
+        a = run_mlp(self.dec, dec_in, self.amp)
         if self.ref_off is not None:
             q_ref = goal[..., self.ref_off : self.ref_off + a.shape[-1]]
             a = a + (q_ref - self.ref_q0) / self.ref_alpha
@@ -188,6 +211,17 @@ class Policy(nn.Module):
 
     def encode(self, goal: torch.Tensor) -> torch.Tensor:
         return torch.tanh(run_mlp(self.enc, self.goal_norm(goal), self.amp))
+
+    def update_goal_norm(self, goal: torch.Tensor) -> None:
+        """Update the goal running-norm on the encoder-seen (reference) part only.
+
+        With ``anchor_to_decoder`` the tail bypasses the norm, so we feed
+        ``goal[..., :-k]``; off → passes ``goal`` through unchanged (byte-identical).
+        """
+        if self.anchor_k:
+            self.goal_norm.update(goal[..., :-self.anchor_k])
+        else:
+            self.goal_norm.update(goal)
 
 
 class Critic(nn.Module):

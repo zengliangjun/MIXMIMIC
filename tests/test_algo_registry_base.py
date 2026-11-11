@@ -41,10 +41,11 @@ def test_baseline_fixture_exists_and_well_formed():
     for name, d in snap.items():
         assert "env_cfg" in d  # effective runtime env config is captured
         flat = {k: v for k, v in d.items() if k != "env_cfg"}
-        # 92 flat algorithm fields (env_cfg is the 93rd). Frozen baseline moved
-        # 87 -> 92 in Phase 10: +5 deferred-knob fields (critic_pre_state,
-        # term_penalty, reset_sampling, uniform_over, actor_ema_warmup).
-        assert len(flat) == 92, f"{name}: expected 92 flat fields, got {len(flat)}"
+        # 97 flat algorithm fields (env_cfg is the 98th). Frozen baseline moved
+        # 87 -> 92 in Phase 10 Batch 1 (+5: critic_pre_state, term_penalty,
+        # reset_sampling, uniform_over, actor_ema_warmup) and 92 -> 97 in Batch 2
+        # (+5: anchor_to_decoder, enc_hoist, at_kwin, at_lr, at_delta_floor).
+        assert len(flat) == 97, f"{name}: expected 97 flat fields, got {len(flat)}"
 
 
 # --- TR-1.2: every base field default == AlgorithmPreset default ---

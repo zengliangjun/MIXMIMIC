@@ -23,3 +23,5 @@ class NablaMimicWMRLCfg(BaseWMRLCfg):
     act_cot_clip: float | None = 3
     at_steps: int = 8
     at_delta: float = 0.03
+    at_lr: float = 6e-4              # Phase 10 B2: --action-target-lr (faithful configs/base/ours.args)
+    at_delta_floor: float = 0.3      # Phase 10 B2: --action-target-delta-floor (faithful ours.args)

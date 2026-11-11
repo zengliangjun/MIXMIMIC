@@ -153,12 +153,12 @@ class CUDAGraphRunner(EagerRunner):
         o_exp = o.unsqueeze(1).expand_as(oh)
         oh_new = torch.where(fresh[:, None, None], o_exp,
                              torch.cat((oh[:, 1:], o.unsqueeze(1)), dim=1))
-        g = m.goal(env.f, K)
+        g = self._goal(env.f, env.state()[1])
         if c.overlap_collect:
             a = self._pi_act(oh_new, g)
         else:
             self.pi.obs_norm.update(o)
-            self.pi.goal_norm.update(g)
+            self.pi.update_goal_norm(g)
             a = self.pi(oh_new, g)
         a = torch.clamp(a + c.action_noise * torch.randn_like(a), -20.0, 20.0)
         out = env.step_core(a)
@@ -283,7 +283,7 @@ class CUDAGraphRunner(EagerRunner):
         """Apply the stashed collect steps to norms + buffer on the main stream (mirrors ovl_ingest)."""
         for st in self._ovl_pend:
             self.pi.obs_norm.update(st["o"])
-            self.pi.goal_norm.update(st["g"])
+            self.pi.update_goal_norm(st["g"])
             self.buffer.add_device(st)
             S0, S1 = unflatten_state(st["s"]), unflatten_state(st["s1"])
             wm_in, wm_out, wm_inc = self._wm_norm_data(S0, S1, st["a"], st["a_prev"], st["xi"])

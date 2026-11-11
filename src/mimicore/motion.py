@@ -138,6 +138,17 @@ class ReferenceMotion:
         )  # (B,K,15+2J)
         return feats.reshape(f.shape[0], -1)
 
+    def anchor_rel_6d(self, R: torch.Tensor, f: torch.Tensor) -> torch.Tensor:
+        """6-D relative orientation of a sim root ``R`` w.r.t. the reference root at frame ``f``.
+
+        ``mat_to_6d(R^T @ root_R[f])`` — identical to ``observations.root_ori_6d`` and the
+        ``rel`` term in ``sensing.ObsPipeline.raw_obs`` (last 6 dims of the policy observation).
+        Appended as the anchor tail of the goal when ``anchor_to_decoder`` is on (NablaMimic
+        ``env.GOAL_ANCHOR`` / ``_anchor_rel``); bypasses the goal encoder + goal_norm and feeds
+        the decoder directly.
+        """
+        return mat_to_6d(mm3(R.transpose(-1, -2), self.root_R[f]))
+
     def ref_state(self, f: torch.Tensor):
         return self.root_p[f], self.root_R[f], self.root_v[f], self.root_w[f], self.q[f], self.qd[f]
 

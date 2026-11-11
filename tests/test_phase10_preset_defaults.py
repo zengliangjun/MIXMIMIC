@@ -1,9 +1,12 @@
-"""Phase 10 T7 / AC-4: faithful per-algo defaults for the Batch-1 deferred knobs.
+"""Phase 10 T7 / AC-4 (+ Batch 2): faithful per-algo defaults for the deferred knobs.
 
 Pins the source-default mapping (Q1 = A) so a drift in ``nablamimic`` / ``shac``
-config ownership turns red, and guards the unchanged algos: the 5 new Phase-10
-keys must remain at their behavior-preserving defaults for supermimic /
+config ownership turns red, and guards the unchanged algos: every new Phase-10
+key must remain at its behavior-preserving default for supermimic /
 instanttrack / blinkmimic (the only permitted difference from pre-Phase-10).
+Covers Batch 1 (critic_pre_state, term_penalty, reset_sampling, uniform_over,
+actor_ema_warmup) and Batch 2 (anchor_to_decoder, enc_hoist, at_kwin, at_lr,
+at_delta_floor).
 """
 
 from __future__ import annotations
@@ -20,6 +23,12 @@ NABLAMIMIC = {
     "pi_ref_skip": True,
     "pi_ema": 0.999,
     "actor_ema_warmup": True,
+    # ---- Batch 2 faithful defaults (configs/base/ours.args) ----
+    "anchor_to_decoder": True,
+    "enc_hoist": True,
+    "at_kwin": 1,
+    "at_lr": 6e-4,
+    "at_delta_floor": 0.3,
 }
 
 SHAC = {
@@ -30,15 +39,27 @@ SHAC = {
     "pi_ref_skip": False,
     "pi_ema": 0.0,
     "actor_ema_warmup": False,
+    # ---- Batch 2: shac counter-overrides every Batch-2 knob back to base ----
+    "anchor_to_decoder": False,
+    "enc_hoist": False,
+    "at_kwin": 1,
+    "at_lr": 0.0,
+    "at_delta_floor": 1.0,
 }
 
-# Behavior-preserving defaults of the 5 new Phase-10 keys (AlgorithmPreset).
+# Behavior-preserving defaults of the 10 new Phase-10 keys (AlgorithmPreset):
+# the 3 unchanged algos must keep every one of these at its default.
 NEW_KEY_DEFAULTS = {
     "critic_pre_state": True,
     "term_penalty": None,
     "reset_sampling": "supermimic",
     "uniform_over": "bins",
     "actor_ema_warmup": False,
+    "anchor_to_decoder": False,
+    "enc_hoist": False,
+    "at_kwin": 1,
+    "at_lr": 0.0,
+    "at_delta_floor": 1.0,
 }
 
 UNCHANGED = ("supermimic", "instanttrack", "blinkmimic")

@@ -36,7 +36,9 @@ def test_gradients_registry_populated():
     ("nope", reg.get_dynamics),
     ("nope", reg.get_gradient),
     ("exact_sim", reg.get_dynamics),
-    ("ppo", reg.get_gradient),
+    # ppo was deferred in Phase 3 (asserted unregistered here); Phase 10 Batch 2
+    # landed it (AC-8), so "ppo" is now a valid gradient — positive registration
+    # is guarded by test_ppo_equiv.py::test_ppo_registered_and_selectable.
 ])
 def test_unknown_name_raises_keyerror_with_registered_list(name, getter):
     with pytest.raises(KeyError) as ei:
