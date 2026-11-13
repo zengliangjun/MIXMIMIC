@@ -55,20 +55,20 @@ class EagerRunner:
     def __init__(self, cfg, device: str):
         self.cfg = cfg
         self.dev = device
-        self.capturable = cfg.backend == "cuda_graph"
+        self.capturable = cfg.selection.backend == "cuda_graph"
         if self.capturable:
             assert device.startswith("cuda"), "backend='cuda_graph' requires a CUDA device"
         c = cfg
         if device.startswith("cuda"):
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
-        torch.manual_seed(c.seed)
-        self.amp_dtype = torch.bfloat16 if (c.amp == "bf16" and device.startswith("cuda")) else None
+        torch.manual_seed(c.logging.seed)
+        self.amp_dtype = torch.bfloat16 if (c.perf_sched.amp == "bf16" and device.startswith("cuda")) else None
 
         # ---- fused_rot (Phase 6): elementwise 3x3 products. Set BEFORE building
         # the runtime so precomputed motion / kinematics tensors use the same path
         # as the online numerics (mirrors instantTrack train.py L199).
-        mimicore.rotations.ELEMENTWISE = bool(c.fused_rot)
+        mimicore.rotations.ELEMENTWISE = bool(c.systems.fused_rot)
 
         # ---- runtime (env numerics + term set) ----
         # cfg.env_cfg (Phase 7) is the single source of truth for the env-side
@@ -78,7 +78,7 @@ class EagerRunner:
         # env_cfg.observations.hist wins otherwise). CUDAGraphRunner inherits this
         # via super().__init__; JaxRunner has its own backend and ignores it.
         spec, kin, motion, layout, mdp, sim_cfg, terms = build_g1_runtime(
-            device, motion_dir=c.motion_dir, env_cfg=c.env_cfg, hist=c.hist)
+            device, motion_dir=c.logging.motion_dir, env_cfg=c.env_cfg, hist=c.rollout.hist)
         self.spec, self.motion, self.layout, self.mdp, self.terms = spec, motion, layout, mdp, terms
         self.sim_cfg = sim_cfg  # kept to build the eprobe probe simulator (Phase 6 T6)
         # Apply per-term reward/termination overrides before the env/nets read the
@@ -91,50 +91,50 @@ class EagerRunner:
         # Hh (obs history length): single source is mdp.obs_cfg.hist — covers the
         # sim obs_hist buffer (L170), the imagined Policy (L116), sample_starts
         # (L455/L462), and eprobe (L302).
-        self.K, self.Hh, self.HZ = c.goal_frames, mdp.obs_cfg.hist, c.horizon
+        self.K, self.Hh, self.HZ = c.rollout.goal_frames, mdp.obs_cfg.hist, c.rollout.horizon
         # Phase 10 B2 / AC-6: +6 anchor-relative orientation tail to the goal when
         # anchor_to_decoder is on (NablaMimic env.goal_dim = FUTURE*GOAL_FRAME_DIM + 6).
-        GOAL_DIM = motion.goal_dim(self.K) + (6 if c.anchor_to_decoder else 0)
+        GOAL_DIM = motion.goal_dim(self.K) + (6 if c.env_reward.anchor_to_decoder else 0)
         CRITIC_IN = inv_dim(J) + mdp.critic_extra + GOAL_DIM
 
         # feet for the contact reward (weight 0 by default; kept so mdp.reward matches the oracle)
         FEET = [spec.tracked_bodies.index(b) for b in ("left_ankle_roll_link", "right_ankle_roll_link")] if spec.name == "g1" else []
         mdp.feet = FEET
-        assert c.contact_reward == 0 or FEET, "--contact_reward needs foot bodies (g1)"
+        assert c.env_reward.contact_reward == 0 or FEET, "--contact_reward needs foot bodies (g1)"
 
         # g1 has no IMU -> non-stateful sensing; the stateful imagination path is Phase 1
         assert spec.sensing.imu is None, "eager runner: stateful (IMU) sensing imagination not ported yet"
 
         # ---- mirror augmentation (Phase 1b-1): sample-time only, never written back to the buffer ----
-        self.mirror = Mirror(spec, layout.slices, device) if c.wm_mirror > 0 else None
+        self.mirror = Mirror(spec, layout.slices, device) if c.systems.wm_mirror > 0 else None
 
         # ---- networks ----
         self.wm = WorldModel(J, layout.dim, use_prev_action=spec.has_action_delay,
-                             hidden=tuple(c.wm_hidden), structured=c.wm_structured, dt=CONTROL_DT,
-                             amp=self.amp_dtype, no_sync=c.no_sync).to(device)
+                             hidden=tuple(c.network.wm_hidden), structured=c.network.wm_structured, dt=CONTROL_DT,
+                             amp=self.amp_dtype, no_sync=c.perf_sched.no_sync).to(device)
         # ---- imagined-rollout dynamics (L2 axis A): registry-selected (Phase 3) ----
         # "learned_wm" forwards to self.wm.step, bit-identical to the pre-Phase-3
         # hardcoded path; other impls (e.g. "toy") plug in without touching the runner.
-        self.dynamics = get_dynamics(c.dynamics)(self.wm)
+        self.dynamics = get_dynamics(c.selection.dynamics)(self.wm)
         # ---- policy-gradient recipe (L2 axis B): registry-selected (Phase 3) ----
         # direct_bptt reproduces the pre-Phase-3 policy_update gradient verbatim;
         # perrow_clip_target ports NablaMimic's action-target math (spec F3 / F4.3).
-        self.gradient = get_gradient(c.gradient)(c)
-        ref_skip = policy_ref_skip_cfg(spec) if c.pi_ref_skip else None
-        self.pi = Policy(mdp.obs_dim, GOAL_DIM, J, hist=self.Hh, enc_hidden=tuple(c.enc_hidden),
-                         dec_hidden=tuple(c.dec_hidden), ref_skip=ref_skip,
-                         anchor_to_decoder=c.anchor_to_decoder,
-                         stochastic=(c.gradient == "ppo"), amp=self.amp_dtype,
-                         no_sync=c.no_sync).to(device)
-        self.critic = Critic(CRITIC_IN, amp=self.amp_dtype, no_sync=c.no_sync).to(device)
+        self.gradient = get_gradient(c.selection.gradient)(c)
+        ref_skip = policy_ref_skip_cfg(spec) if c.env_reward.pi_ref_skip else None
+        self.pi = Policy(mdp.obs_dim, GOAL_DIM, J, hist=self.Hh, enc_hidden=tuple(c.network.enc_hidden),
+                         dec_hidden=tuple(c.network.dec_hidden), ref_skip=ref_skip,
+                         anchor_to_decoder=c.env_reward.anchor_to_decoder,
+                         stochastic=(c.selection.gradient == "ppo"), amp=self.amp_dtype,
+                         no_sync=c.perf_sched.no_sync).to(device)
+        self.critic = Critic(CRITIC_IN, amp=self.amp_dtype, no_sync=c.perf_sched.no_sync).to(device)
         # ---- policy EMA (Phase 6): collect / train use the live ``self.pi``; ``pi_avg``
         # is the Polyak-averaged policy saved as checkpoint["pi"] (what eval loads).
         # ``None`` when pi_ema == 0 → bit-exact identical to the pre-Phase-6 path.
-        self.pi_avg = (AveragedModel(self.pi, multi_avg_fn=get_ema_multi_avg_fn(c.pi_ema),
-                                     use_buffers=True) if c.pi_ema > 0 else None)
+        self.pi_avg = (AveragedModel(self.pi, multi_avg_fn=get_ema_multi_avg_fn(c.systems.pi_ema),
+                                     use_buffers=True) if c.systems.pi_ema > 0 else None)
 
         # ---- optimizers: muon on the hidden matrices of the MLPs, Adam elsewhere; critic always Adam ----
-        cap, fused = self.capturable, c.fused_adam
+        cap, fused = self.capturable, c.perf_sched.fused_adam
 
         def _adam_kw(base_lr: float) -> dict:
             # capturable: lr is a 0-dim device tensor (filled every iter) so the captured step follows
@@ -145,16 +145,16 @@ class EagerRunner:
             # `**{}` spread); passing fused=False would force the non-fused kernel and diverge.
             return {"lr": base_lr, **({"fused": True} if fused else {})}
 
-        if c.wm_opt == "muon":
-            self.opt_wm = MuonAdam(self.wm, [self.wm.net], lr=c.lr, betas=(0.9, 0.999), fused=fused, capturable=cap)
+        if c.optimizer.wm_opt == "muon":
+            self.opt_wm = MuonAdam(self.wm, [self.wm.net], lr=c.optimizer.lr, betas=(0.9, 0.999), fused=fused, capturable=cap)
         else:
-            self.opt_wm = torch.optim.Adam(self.wm.parameters(), **_adam_kw(c.lr))
-        if c.pi_opt == "muon":
-            self.opt_pi = MuonAdam(self.pi, [self.pi.enc, self.pi.dec], lr=c.lr, betas=(c.pi_beta1, 0.95),
+            self.opt_wm = torch.optim.Adam(self.wm.parameters(), **_adam_kw(c.optimizer.lr))
+        if c.optimizer.pi_opt == "muon":
+            self.opt_pi = MuonAdam(self.pi, [self.pi.enc, self.pi.dec], lr=c.optimizer.lr, betas=(c.optimizer.pi_beta1, 0.95),
                                    fused=fused, capturable=cap)
         else:
-            self.opt_pi = torch.optim.Adam(self.pi.parameters(), betas=(c.pi_beta1, 0.95), **_adam_kw(c.lr))
-        self.opt_v = torch.optim.Adam(self.critic.parameters(), **_adam_kw(c.lr))
+            self.opt_pi = torch.optim.Adam(self.pi.parameters(), betas=(c.optimizer.pi_beta1, 0.95), **_adam_kw(c.optimizer.lr))
+        self.opt_v = torch.optim.Adam(self.critic.parameters(), **_adam_kw(c.optimizer.lr))
         # --no_sync: device counter of skipped non-finite policy updates (no host read in the graphed path)
         self.nonfinite = torch.zeros((), dtype=torch.long, device=device) if cap else None
 
@@ -163,23 +163,23 @@ class EagerRunner:
                                      torch.full((3,), 5e-2), torch.full((J,), 3e-3), torch.full((J,), 5e-2))).to(device)
 
         # ---- env + buffer ----
-        self.env = TrackingSim(sim_cfg, c.num_envs, spec, motion, mdp, device, gamma=c.gamma,
-                               eval_mode=c.play, fail_reset=c.fail_reset, bin_fix=c.bin_fix,
-                               reset_masked=c.reset_masked,
-                               reset_sampling=c.reset_sampling, uniform_over=c.uniform_over,
+        self.env = TrackingSim(sim_cfg, c.rollout.num_envs, spec, motion, mdp, device, gamma=c.optimizer.gamma,
+                               eval_mode=c.eval.play, fail_reset=c.env_reward.fail_reset, bin_fix=c.env_reward.bin_fix,
+                               reset_masked=c.env_reward.reset_masked,
+                               reset_sampling=c.env_reward.reset_sampling, uniform_over=c.env_reward.uniform_over,
                                terms=terms)
-        if c.reset_masked:
+        if c.env_reward.reset_masked:
             # Phase 6 (T5): keep the focus distribution in fixed device tensors so a
             # captured reset_masked follows them (mirrors instantTrack train.py L793-794).
             # No-op on the reset distribution when focus is off (share 0 → probs unchanged).
             self.env.use_static_focus()
         # ---- eprobe (Phase 6 T6): evaluation-guided reset steering. Inert when
         # eprobe_share == 0 (default): no probe sim, no sweep, no set_focus calls.
-        self.ep_enabled = c.eprobe_share > 0
+        self.ep_enabled = c.eprobe.eprobe_share > 0
         if self.ep_enabled:
             self._eprobe_setup()
-        self.buffer = ReplayBuffer(c.buffer_steps, c.num_envs, device, J, layout.dim, None, None)
-        self.obs_hist = torch.zeros(c.num_envs, self.Hh, mdp.obs_dim, device=device)
+        self.buffer = ReplayBuffer(c.rollout.buffer_steps, c.rollout.num_envs, device, J, layout.dim, None, None)
+        self.obs_hist = torch.zeros(c.rollout.num_envs, self.Hh, mdp.obs_dim, device=device)
 
         self.sim_steps = 0
         self.step_acc = 0.0
@@ -191,16 +191,16 @@ class EagerRunner:
         # ---- checkpoint: resume training or load eval policy (Phase 2) ----
         self.start_it = 0
         self._wall_offset = 0.0
-        if c.resume:
-            ck = load_checkpoint(c.resume, map_location=device)
+        if c.checkpoint.resume:
+            ck = load_checkpoint(c.checkpoint.resume, map_location=device)
             assert_resume_compatible(c, ck)           # G6: reject cross-arch resume before loading weights
             it, sim, wall = load_into_runner(self, ck, map_location=device)
             self.start_it = it
             self.sim_steps = sim
             self._wall_offset = wall
-        elif c.ckpt:
+        elif c.checkpoint.ckpt:
             # play/eval: load only the policy weights (buffer / sim / RNG start fresh)
-            ck = load_checkpoint(c.ckpt, map_location=device)
+            ck = load_checkpoint(c.checkpoint.ckpt, map_location=device)
             self.pi.load_state_dict(ck["pi"])
         # update-callables: EagerRunner calls the bare methods; CUDAGraphRunner swaps in Graphed wrappers.
         self._g_wm = self.wm_update
@@ -208,9 +208,9 @@ class EagerRunner:
 
     # ------------------------------------------------------------------ helpers
     def lr_at(self, it: int) -> float:
-        if it >= self.cfg.lr_decay_iters:
-            return self.cfg.lr * 0.03
-        return self.cfg.lr * (0.03 + 0.97 * 0.5 * (1 + math.cos(math.pi * it / self.cfg.lr_decay_iters)))
+        if it >= self.cfg.lr_schedule.lr_decay_iters:
+            return self.cfg.optimizer.lr * 0.03
+        return self.cfg.optimizer.lr * (0.03 + 0.97 * 0.5 * (1 + math.cos(math.pi * it / self.cfg.lr_schedule.lr_decay_iters)))
 
     def _pi_mult(self, it: int) -> float:
         """Policy-LR multiplier for iteration ``it`` (Phase 6 T4).
@@ -225,14 +225,14 @@ class EagerRunner:
         bit-exact identical to the pre-Phase-6 path.
         """
         c = self.cfg
-        pi_mult = c.pi_lr_mult
+        pi_mult = c.lr_schedule.pi_lr_mult
         if self.decay_at is None:
             return pi_mult
-        pi_mult = c.pi_lr_mult + (1.0 - c.pi_lr_mult) * min(
-            1.0, (it - self.decay_at) / max(c.lr_decay_len, 1))
-        if c.pi_anneal_len > 0 and it >= self.decay_at + c.lr_decay_len:
-            u = min(1.0, (it - self.decay_at - c.lr_decay_len) / c.pi_anneal_len)
-            pi_mult = c.pi_anneal_min + (1.0 - c.pi_anneal_min) * 0.5 * (1 + math.cos(math.pi * u))
+        pi_mult = c.lr_schedule.pi_lr_mult + (1.0 - c.lr_schedule.pi_lr_mult) * min(
+            1.0, (it - self.decay_at) / max(c.lr_schedule.lr_decay_len, 1))
+        if c.lr_schedule.pi_anneal_len > 0 and it >= self.decay_at + c.lr_schedule.lr_decay_len:
+            u = min(1.0, (it - self.decay_at - c.lr_schedule.lr_decay_len) / c.lr_schedule.pi_anneal_len)
+            pi_mult = c.lr_schedule.pi_anneal_min + (1.0 - c.lr_schedule.pi_anneal_min) * 0.5 * (1 + math.cos(math.pi * u))
         return pi_mult
 
     def _arm_lr_decay(self, it: int, stats: dict) -> None:
@@ -247,17 +247,17 @@ class EagerRunner:
         reference's ``mean_nn``. No-op when ``lr_decay_ret == 0`` (default).
         """
         c = self.cfg
-        if c.lr_decay_ret <= 0 or self.decay_at is not None:
+        if c.lr_schedule.lr_decay_ret <= 0 or self.decay_at is not None:
             return
         vals = [float(v) for v in stats.get("ep_ret", []) if float(v) == float(v)]
         mean_ep_ret = float(sum(vals) / max(len(vals), 1))
-        deadline = c.lr_decay_by > 0 and it + 1 >= c.lr_decay_by
-        if mean_ep_ret >= c.lr_decay_ret or deadline:
+        deadline = c.lr_schedule.lr_decay_by > 0 and it + 1 >= c.lr_schedule.lr_decay_by
+        if mean_ep_ret >= c.lr_schedule.lr_decay_ret or deadline:
             self.decay_at = it + 1
-            why = (f"training return {mean_ep_ret:.3f} >= {c.lr_decay_ret}"
-                   if mean_ep_ret >= c.lr_decay_ret else f"deadline lr_decay_by {c.lr_decay_by}")
-            print(f"--lr_decay_ret: {why} at it {it + 1}: policy LR x{c.pi_lr_mult} -> x1 "
-                  f"over {c.lr_decay_len} its", flush=True)
+            why = (f"training return {mean_ep_ret:.3f} >= {c.lr_schedule.lr_decay_ret}"
+                   if mean_ep_ret >= c.lr_schedule.lr_decay_ret else f"deadline lr_decay_by {c.lr_schedule.lr_decay_by}")
+            print(f"--lr_decay_ret: {why} at it {it + 1}: policy LR x{c.lr_schedule.pi_lr_mult} -> x1 "
+                  f"over {c.lr_schedule.lr_decay_len} its", flush=True)
 
     # ============================================================ eprobe (Phase 6 T6)
     # Faithful port of instantTrack train.py L808-1012: an evaluation-mode sweep of
@@ -270,11 +270,11 @@ class EagerRunner:
         c, m, dev = self.cfg, self.motion, self.dev
         assert self.pi_avg is not None, "eprobe_share > 0 requires pi_ema > 0 (sweep rolls out the EMA policy)"
         # one tile every eprobe_tile frames within each clip (excluding the last frame)
-        ep_tile = torch.cat([torch.arange(int(m.clip_start[ci]), int(m.clip_end[ci]) - 1, c.eprobe_tile)
+        ep_tile = torch.cat([torch.arange(int(m.clip_start[ci]), int(m.clip_end[ci]) - 1, c.eprobe.eprobe_tile)
                              for ci in range(len(m.names))]).to(dev)
         self.ep_tile = ep_tile
         self.ep_n_tile = int(ep_tile.numel())
-        self.ep_p = min(c.eprobe_active, self.ep_n_tile) if c.eprobe_active > 0 else self.ep_n_tile
+        self.ep_p = min(c.eprobe.eprobe_active, self.ep_n_tile) if c.eprobe.eprobe_active > 0 else self.ep_n_tile
         self.ep_tile_score = torch.zeros(self.ep_n_tile, device=dev)               # decayed failures per tile
         self.ep_tile_age = (torch.full((self.ep_n_tile,), 1 << 20, dtype=torch.long, device=dev)
                             + torch.randperm(self.ep_n_tile, device=dev))         # sweeps since last probed
@@ -288,13 +288,13 @@ class EagerRunner:
         # probe simulator: eval-mode, no DR, no reset noise (clean deployed-policy rollouts)
         self.penv = TrackingSim(self.sim_cfg, self.ep_p, self.spec, self.motion, self.mdp, dev,
                                 eval_mode=True, randomize=False, reset_noise=False,
-                                reset_sampling=c.reset_sampling, uniform_over=c.uniform_over)
-        if c.eprobe_graph or c.eprobe_async:
+                                reset_sampling=c.env_reward.reset_sampling, uniform_over=c.env_reward.uniform_over)
+        if c.eprobe.eprobe_graph or c.eprobe.eprobe_async:
             # T6 implements the numerically-identical eager sweep; graph/async capture
             # (perf only) is wired in T7 alongside collect_graph.
             print("--eprobe: eprobe_graph/eprobe_async requested; using eager sweep (numerically identical)",
                   flush=True)
-        print(f"--eprobe: {self.ep_p} probe worlds of {self.ep_n_tile} tiles of {c.eprobe_tile} frames",
+        print(f"--eprobe: {self.ep_p} probe worlds of {self.ep_n_tile} tiles of {c.eprobe.eprobe_tile} frames",
               flush=True)
 
     def _eprobe_select(self) -> torch.Tensor:
@@ -340,35 +340,35 @@ class EagerRunner:
         self.ep_sel[0] = self._eprobe_select()
         tiles = self.ep_tile[self.ep_sel[0]]
         cid = m.clip_id[tiles]
-        lead = int(torch.randint(c.eprobe_lead_min, c.eprobe_lead_max + 1, (1,)))
+        lead = int(torch.randint(c.eprobe.eprobe_lead_min, c.eprobe.eprobe_lead_max + 1, (1,)))
         f0 = torch.maximum(tiles - lead, m.clip_start[cid])
-        stop = torch.minimum(tiles + c.eprobe_tile, m.clip_end[cid])
+        stop = torch.minimum(tiles + c.eprobe.eprobe_tile, m.clip_end[cid])
         fcap = torch.minimum(stop, m.clip_end[cid] - 1)
         penv = self.penv
         penv.done_eval[:] = False
         penv.failed_eval[:] = False
         penv.reset(torch.arange(self.ep_p, device=dev), f0)
-        fail_f = self._eprobe_sweep_eager(lead + c.eprobe_tile, stop, fcap)
+        fail_f = self._eprobe_sweep_eager(lead + c.eprobe.eprobe_tile, stop, fcap)
         self._eprobe_finish(it, lead, t0, fail_f)
 
     @torch.no_grad()
     def _eprobe_finish(self, it: int, lead: int, t0: float, fail_f: torch.Tensor) -> None:
         """Update tile/bin failure stats and steer the reset focus — instantTrack L994-1012."""
         c, m, dev, P = self.cfg, self.motion, self.dev, self.ep_p
-        self.ep_tile_score.mul_(c.eprobe_decay)
+        self.ep_tile_score.mul_(c.eprobe.eprobe_decay)
         self.ep_tile_score.index_add_(0, self.ep_sel[0], (fail_f >= 0).float())
         self.ep_tile_age.add_(1)
         self.ep_tile_age[self.ep_sel[0]] = 0
-        self.ep_fail.mul_(c.eprobe_decay)
+        self.ep_fail.mul_(c.eprobe.eprobe_decay)
         fb = m.frame_bin[fail_f[fail_f >= 0].clamp(max=m.num_frames - 1)]
         self.ep_fail.index_add_(0, fb, torch.ones_like(fb, dtype=self.ep_fail.dtype))
         if float(self.ep_fail.sum()) > 0:
             w, q = self.ep_fail.clone(), self.ep_fail.clone()
             nb = torch.arange(m.num_bins, device=dev)
-            for _ in range(c.eprobe_win):  # q[b] = sum of w over b .. b+win (same clip)
+            for _ in range(c.eprobe.eprobe_win):  # q[b] = sum of w over b .. b+win (same clip)
                 w = w[self.ep_next] * (self.ep_next != nb).float()
                 q += w
-            self.env.set_focus(q / q.sum(), c.eprobe_share)
+            self.env.set_focus(q / q.sum(), c.eprobe.eprobe_share)
         nf = int((fail_f >= 0).sum())
         print(f"--eprobe it {it}: lead {lead} | {nf}/{P} failures | {time.time() - t0:.1f} s", flush=True)
 
@@ -407,7 +407,7 @@ class EagerRunner:
         avg = self.pi_avg
         if avg is None:
             return
-        decay = self._ema_lerp_weight(self.cfg.pi_ema, self.cfg.actor_ema_warmup, int(avg.n_averaged))
+        decay = self._ema_lerp_weight(self.cfg.systems.pi_ema, self.cfg.systems.actor_ema_warmup, int(avg.n_averaged))
         a = list(avg.module.parameters()) + list(avg.module.buffers())
         live = [t.detach() for t in list(self.pi.parameters()) + list(self.pi.buffers())]
         torch._foreach_lerp_(a, live, decay)
@@ -416,7 +416,7 @@ class EagerRunner:
     def _wm_rollout(self, s, a, a_prev, xi):
         S = unflatten_state(s[:, 0])
         preds = []
-        for j in range(self.cfg.wm_window):
+        for j in range(self.cfg.rollout.wm_window):
             S = self.wm.step(S, a[:, j], a_prev[:, j], self.normalize_xi(xi[:, j]))
             preds.append(S)
         return tuple(torch.stack([P[i] for P in preds], 1) for i in range(6))
@@ -433,7 +433,7 @@ class EagerRunner:
         (``anchor_rel_6d(R, f)``) when ``anchor_to_decoder`` is on. Off →
         ``motion.goal`` alone (byte-identical)."""
         g = self.motion.goal(f, self.K)
-        if self.cfg.anchor_to_decoder:
+        if self.cfg.env_reward.anchor_to_decoder:
             g = torch.cat((g, self.motion.anchor_rel_6d(R, f)), -1)
         return g
 
@@ -446,9 +446,9 @@ class EagerRunner:
         return S1, a, o_hist, f1, self._goal(f1, S1[1])
 
     def _reward_term(self, S, f, a, a_prev):
-        r = self.mdp.reward(S, f, a, a_prev, w_contact=self.cfg.contact_reward)
+        r = self.mdp.reward(S, f, a, a_prev, w_contact=self.cfg.env_reward.contact_reward)
         d = self.mdp.soft_termination(S, f)
-        if self.cfg.term_penalty is not None:
+        if self.cfg.env_reward.term_penalty is not None:
             # Phase 10 / AC-2: smooth termination penalty on the imagined-rollout reward
             # only (training objective). Mirrors NablaMimic train.termination_penalty;
             # e_z / e_tilt come from the same shared helper as bad_pose / soft so the
@@ -456,7 +456,7 @@ class EagerRunner:
             # term_penalty=None → this branch is skipped, byte-identical to pre-Phase-10.
             e_z, e_tilt = T.hazard_margins(S, self.mdp.motion, f)
             r = r + R.termination_penalty(
-                e_z, e_tilt, self.cfg.term_penalty,
+                e_z, e_tilt, self.cfg.env_reward.term_penalty,
                 self.mdp.tcfg.term_height, self.mdp.tcfg.term_tilt)
         return r, d
 
@@ -464,7 +464,7 @@ class EagerRunner:
         R = V[-1]
         targets = []
         for t in range(self.HZ - 1, -1, -1):
-            R = rews[t] + self.cfg.gamma * (1 - dones[t]) * ((1 - self.cfg.lam) * V[t + 1] + self.cfg.lam * R)
+            R = rews[t] + self.cfg.optimizer.gamma * (1 - dones[t]) * ((1 - self.cfg.optimizer.lam) * V[t + 1] + self.cfg.optimizer.lam * R)
             targets.append(R)
         return torch.stack(targets[::-1])
 
@@ -499,9 +499,9 @@ class EagerRunner:
         return out
 
     def wm_update(self):
-        w = self.buffer.sample_windows(self.cfg.wm_batch, self.cfg.wm_window)
+        w = self.buffer.sample_windows(self.cfg.update_loop.wm_batch, self.cfg.rollout.wm_window)
         if self.mirror is not None:
-            w = self._mirror_windows(w, int(self.cfg.wm_batch * self.cfg.wm_mirror))
+            w = self._mirror_windows(w, int(self.cfg.update_loop.wm_batch * self.cfg.systems.wm_mirror))
         S_hat = self._wm_rollout(w["s"], w["a"], w["a_prev"], w["xi"])
         loss, e_last = self._wm_err(S_hat, w["s1"], w["mask"])
         self.opt_wm.zero_grad(set_to_none=True)
@@ -509,7 +509,7 @@ class EagerRunner:
         nn.utils.clip_grad_norm_(self.wm.parameters(), 1.0)
         self.opt_wm.step()
         m = w["mask"][:, -1]
-        return loss.detach() / self.cfg.wm_window, (e_last.detach() * m).sum() / m.sum().clamp(min=1)
+        return loss.detach() / self.cfg.rollout.wm_window, (e_last.detach() * m).sum() / m.sum().clamp(min=1)
 
     def sample_valid_starts(self, B: int):
         if self.capturable:
@@ -533,7 +533,7 @@ class EagerRunner:
 
     def policy_update(self):
         cfg = self.cfg
-        s, h = self.sample_valid_starts(cfg.pi_batch)
+        s, h = self.sample_valid_starts(cfg.update_loop.pi_batch)
         S = unflatten_state(s["s"])
         xi, f, a_prev = s["xi"], s["f"], s["a_prev"]
         xi_n = self.normalize_xi(xi)
@@ -544,14 +544,14 @@ class EagerRunner:
         # PPO (AC-8) co-updates the critic inside gradient.process, so its grads
         # stay live here; every other recipe freezes the critic and fits it
         # separately afterward (byte-identical to pre-B2 for the non-PPO path).
-        if cfg.gradient != "ppo":
+        if cfg.selection.gradient != "ppo":
             self._set_requires_grad(self.critic, False)
-        B = cfg.pi_batch
+        B = cfg.update_loop.pi_batch
         g0 = self._goal(f, S[1])
         g = g0
         S0 = S
         Z = None
-        if cfg.batch_goal_enc or cfg.enc_hoist:  # Phase 10 B2 / AC-7: hoist encoder off the serial chain
+        if cfg.systems.batch_goal_enc or cfg.env_reward.enc_hoist:  # Phase 10 B2 / AC-7: hoist encoder off the serial chain
             # enc_hoist is the NablaMimic-named flag (requires anchor_to_decoder);
             # batch_goal_enc is the generic instantTrack flag. Both produce the same
             # numerically-identical precompute: sample_valid_starts guarantees
@@ -572,11 +572,11 @@ class EagerRunner:
         r, d = self._reward_term(S_all, f_all, flat(As), flat(Aps))
         r, d = r.view(self.HZ, B), d.view(self.HZ, B)
         v_boot = self.critic(self._critic_input(S, f, xi_n, g))
-        J, c_t, c = actor_objective(r, d, v_boot, cfg.gamma, loop_cumprod=self.capturable)
+        J, c_t, c = actor_objective(r, d, v_boot, cfg.optimizer.gamma, loop_cumprod=self.capturable)
         r_sum = (c_t * r).detach().sum(0)
         rews, dones = r.detach(), d.detach()
         data = {"J": J, "As": As, "Hs": Hs, "Gs": Gs}
-        if cfg.gradient == "ppo":
+        if cfg.selection.gradient == "ppo":
             # Phase 10 B2 / AC-8: hand the PPO processor the per-step critic
             # input stack + rollout-time values (detached) so it can run GAE +
             # the clipped value loss. The imagined actions As are the policy
@@ -598,7 +598,7 @@ class EagerRunner:
         loss, gn = self.gradient.process(self, data)
         self._set_requires_grad(self.wm, True)
         self._set_requires_grad(self.critic, True)
-        if cfg.gradient == "ppo":
+        if cfg.selection.gradient == "ppo":
             # PPO already updated the critic inside process (clipped value loss);
             # skip the separate GAE critic fit to avoid a double update.
             v_loss = torch.zeros((), device=J.device)
@@ -619,14 +619,14 @@ class EagerRunner:
         self.critic.norm.update(X)
         with torch.no_grad():
             targets = self._gae_targets(self.critic(X), rews, dones)
-        Xf = self._critic_feature_slice(X, c.critic_pre_state)
+        Xf = self._critic_feature_slice(X, c.critic.critic_pre_state)
         Xf, Yf = Xf.reshape(-1, X.shape[-1]), targets.reshape(-1)
         n = Xf.shape[0]
-        mb = n // c.critic_minibatches
+        mb = n // c.critic.critic_minibatches
         v_loss = torch.zeros(())
-        for _ in range(c.critic_epochs):
+        for _ in range(c.critic.critic_epochs):
             perm = torch.randperm(n, device=self.dev)
-            for i in range(c.critic_minibatches):
+            for i in range(c.critic.critic_minibatches):
                 idx = perm[i * mb : (i + 1) * mb]
                 v_loss = self._critic_loss(Xf[idx], Yf[idx])
                 self.opt_v.zero_grad(set_to_none=True)
@@ -648,7 +648,7 @@ class EagerRunner:
             self.pi.obs_norm.update(o)
             self.pi.update_goal_norm(g)
             a = self.pi(self.obs_hist, g)
-            a = torch.clamp(a + c.action_noise * torch.randn_like(a), -20, 20)
+            a = torch.clamp(a + c.optimizer.action_noise * torch.randn_like(a), -20, 20)
             out = self.env.step(a)
             self.buffer.add(out)
             S0, S1 = unflatten_state(out["s"]), unflatten_state(out["s1"])
@@ -656,7 +656,7 @@ class EagerRunner:
             self.wm.in_norm.update(wm_in)
             self.wm.out_norm.update(wm_out)
             self.wm.inc_norm.update(wm_inc)
-            self.sim_steps += c.num_envs
+            self.sim_steps += c.rollout.num_envs
             stats["r"].append(out["r"].mean() / R.MAX_STEP_REWARD)
             if "ep_len" in out:
                 stats["ep_len"].append(out["ep_len"].mean())
@@ -696,16 +696,16 @@ class EagerRunner:
         """Periodic checkpoint save (ckpt_every / ckpt_minutes) when run_dir is set."""
         c = self.cfg
         wall = time.time() - t_start
-        every_hit = c.ckpt_every is not None and it % c.ckpt_every == 0
-        min_hit = c.ckpt_minutes > 0 and (wall - self._last_ckpt_wall) >= c.ckpt_minutes * 60.0
+        every_hit = c.checkpoint.ckpt_every is not None and it % c.checkpoint.ckpt_every == 0
+        min_hit = c.checkpoint.ckpt_minutes > 0 and (wall - self._last_ckpt_wall) >= c.checkpoint.ckpt_minutes * 60.0
         if every_hit or min_hit:
-            save_checkpoint(self, c.run_dir, it=it, full=True, wall_time=wall, light=c.ckpt_light)
+            save_checkpoint(self, c.checkpoint.run_dir, it=it, full=True, wall_time=wall, light=c.checkpoint.ckpt_light)
             self._last_ckpt_wall = wall
 
     def run(self):
         c = self.cfg
         # ---- checkpoint bookkeeping (Phase 2): args.json + train_log.csv header ----
-        run_dir = c.run_dir
+        run_dir = c.checkpoint.run_dir
         self._csv_path = None
         self._last_ckpt_wall = 0.0
         if run_dir:
@@ -719,14 +719,14 @@ class EagerRunner:
                 with open(self._csv_path, "w") as f:
                     f.write("iteration,wall_h,sim_steps,wm,wm8,pi,v,ir,gn,surv,sim_r,ep_len,ep_ret,term_frac\n")
         stats = {"r": [], "ep_len": [], "ep_ret": [], "term": [], "done": []}
-        self.collect(c.warmup_steps, stats)  # fill the replay buffer
+        self.collect(c.rollout.warmup_steps, stats)  # fill the replay buffer
         t_start = time.time() - self._wall_offset
         t_log = time.time()
         agg = {"wm": [], "wm8": [], "pi": [], "v": [], "ir": [], "gn": [], "surv": []}
-        policy_start = c.wm_only_iters
+        policy_start = c.update_loop.wm_only_iters
         if policy_start == 0:
             print("policy updates start at iteration 0", flush=True)
-        for local_it in range(c.iterations):
+        for local_it in range(c.update_loop.iterations):
             it = self.start_it + local_it
             lr = self.lr_at(it)
             pi_mult = self._pi_mult(it)  # Phase 6 T4: ramps on progress / anneals (default = pi_lr_mult)
@@ -738,20 +738,20 @@ class EagerRunner:
                     else:
                         gparam["lr"] = val
             # Phase 6 (T6): evaluation-guided reset sweep (mirrors instantTrack L1078).
-            if self.ep_enabled and it >= c.eprobe_start and it % c.eprobe_every == 0:
+            if self.ep_enabled and it >= c.eprobe.eprobe_start and it % c.eprobe.eprobe_every == 0:
                 self._eprobe_burst(it)
-            self.step_acc += 1.0 / c.utd
+            self.step_acc += 1.0 / c.update_loop.utd
             n = int(self.step_acc)
             self.step_acc -= n
             self.collect(n, stats)
-            for _ in range(c.wm_batches):
+            for _ in range(c.update_loop.wm_batches):
                 l, e8 = self._g_wm()
             agg["wm"].append(l), agg["wm8"].append(e8)
             if it >= policy_start:
                 pl, vl, ir, gn, surv = self._g_pi()
                 self._ema_step()
                 agg["pi"].append(pl), agg["v"].append(vl), agg["ir"].append(ir), agg["gn"].append(gn), agg["surv"].append(surv)
-            if (it + 1) % c.log_every == 0:
+            if (it + 1) % c.logging.log_every == 0:
                 ok = self._log(it, agg, stats, t_log, t_start)
                 # Phase 6 T4: arm the progress-triggered LR ramp on the same
                 # log-window cadence as instantTrack L1137-1141 (stats still
@@ -764,18 +764,18 @@ class EagerRunner:
                     print(f"NONFINITE_ABORT at it {it + 1}", flush=True)
                     if run_dir:
                         save_checkpoint(self, run_dir, it=it + 1, full=True,
-                                        wall_time=time.time() - t_start, light=c.ckpt_light)
+                                        wall_time=time.time() - t_start, light=c.checkpoint.ckpt_light)
                     return 3
             if run_dir:
                 self._maybe_save(it + 1, t_start)
-        total_it = self.start_it + c.iterations
+        total_it = self.start_it + c.update_loop.iterations
         # final summary line (so short runs emit something)
         if agg["wm"] or stats["r"]:
             self._log(total_it - 1, agg, stats, t_log, t_start)
         if run_dir:
             save_checkpoint(self, run_dir, it=total_it, full=True,
-                            wall_time=time.time() - t_start, light=c.ckpt_light)
-        print(f"done: {c.iterations} iterations, {self.sim_steps} sim steps", flush=True)
+                            wall_time=time.time() - t_start, light=c.checkpoint.ckpt_light)
+        print(f"done: {c.update_loop.iterations} iterations, {self.sim_steps} sim steps", flush=True)
         return 0
 
     @torch.no_grad()
@@ -809,6 +809,6 @@ class EagerRunner:
         return 0
 
     def train(self):
-        if self.cfg.play:
+        if self.cfg.eval.play:
             return self.evaluate()
         return self.run()

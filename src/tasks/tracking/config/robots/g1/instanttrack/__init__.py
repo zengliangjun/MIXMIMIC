@@ -1,17 +1,13 @@
-"""instantTrack algorithm package — registers its 5 config entry-points at import.
+"""instantTrack algorithm package — registers its preset factory at import.
 
-Importing this package (triggered lazily by :func:`registry.load_algo_configs`)
-runs :func:`register_algo`.
+Importing this package (triggered lazily by :func:`registry.assemble_algo`)
+runs :func:`register_algo`. The algorithm is expressed directly as an
+:class:`AlgorithmPreset` in :mod:`.preset`.
 """
 from __future__ import annotations
 
-from tasks.tracking.config.robots.g1.registry import register_algo
+from tasks.tracking.config.robots.registry import register_algo
 
-register_algo(
-    "instanttrack",
-    g1_cfg="tasks.tracking.config.robots.g1.g1_cfg:G1RobotCfg",
-    env_cfg="tasks.tracking.config.robots.g1.instanttrack.env_cfg:make_env_cfg",
-    wm_cfg="tasks.tracking.config.robots.g1.instanttrack.wm_cfg:InstantTrackWMCfg",
-    envrl_cfg="tasks.tracking.config.robots.g1.instanttrack.envrl_cfg:InstantTrackEnvRLCfg",
-    wmrl_cfg="tasks.tracking.config.robots.g1.instanttrack.wmrl_cfg:InstantTrackWMRLCfg",
-)
+from .preset import make_preset
+
+register_algo("instanttrack", make_preset)

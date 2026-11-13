@@ -16,7 +16,8 @@ the oracle equivalence tests (``tests/test_l1_equiv.py`` / ``test_term_duality.p
 / ``test_scalar_alignment.py``), which keep ``instantTrack/`` on ``PYTHONPATH`` via
 ``tests/conftest.py`` solely as a numerical baseline, not a runtime dependency.
 ``mjlab.asset_zoo.robots.unitree_g1`` lacks ``motion_dir`` / ``tracked_bodies``
-(R7), so the G1 spec lives in ``tasks.tracking.config.g1.g1_spec`` (cloned
+(R7), so the G1 spec lives in ``tasks.tracking.config.robots.g1.assets.g1_spec``
+(cloned
 field-for-field from instantTrack as the single source of truth) and resolves its
 data assets via ``g1_spec._resolve_data_dir()``.
 """
@@ -36,7 +37,7 @@ from tasks.tracking.tracking_env_cfg import TermSet, make_base_env_cfg, make_sim
 
 def g1_spec() -> RobotSpec:
     """The G1 :class:`RobotSpec`, cloned field-for-field from the MIXMIMIC SPEC (R7)."""
-    from tasks.tracking.config.g1.g1_spec import SPEC as _SPEC
+    from tasks.tracking.config.robots.g1.assets.g1_spec import SPEC as _SPEC
 
     return RobotSpec(**{f.name: getattr(_SPEC, f.name) for f in dataclasses.fields(_SPEC)})
 

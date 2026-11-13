@@ -200,16 +200,16 @@ def structural_signature(cfg) -> tuple:
     ``load_state_dict`` or silently producing garbage.
     """
     return (
-        tuple(cfg.wm_hidden),
-        tuple(cfg.enc_hidden),
-        tuple(cfg.dec_hidden),
-        bool(cfg.wm_structured),
-        bool(cfg.pi_ref_skip),
-        bool(cfg.anchor_to_decoder),  # Phase 10 B2 / AC-6: goal width +6 when on
-        cfg.backend,
-        cfg.dynamics,
-        cfg.gradient,
-        cfg.robot,
+        tuple(cfg.network.wm_hidden),
+        tuple(cfg.network.enc_hidden),
+        tuple(cfg.network.dec_hidden),
+        bool(cfg.network.wm_structured),
+        bool(cfg.env_reward.pi_ref_skip),
+        bool(cfg.env_reward.anchor_to_decoder),  # Phase 10 B2 / AC-6: goal width +6 when on
+        cfg.selection.backend,
+        cfg.selection.dynamics,
+        cfg.selection.gradient,
+        cfg.selection.robot,
     )
 
 

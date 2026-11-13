@@ -83,23 +83,23 @@ class CUDAGraphRunner(EagerRunner):
         c = cfg
         # --graph_early: capture from iter 0 with a device-side size (sample bounds follow the fill
         # level via a device tensor); otherwise wait for a full buffer so bounds are constant (== T).
-        self.buffer.use_device_ptr(device_size=bool(c.graph_early))
+        self.buffer.use_device_ptr(device_size=bool(c.perf_sched.graph_early))
         # list advanced-indexing is not permitted during CUDA graph capture (mdp.reward's contact
         # branch indexes bp[..., self.feet, 2]); a device tensor index is functionally identical.
         if isinstance(self.mdp.feet, list):
             self.mdp.feet = torch.tensor(self.mdp.feet, device=device, dtype=torch.long)
-        full = (lambda: True) if c.graph_early else (lambda: self.buffer.size == self.buffer.T)
+        full = (lambda: True) if c.perf_sched.graph_early else (lambda: self.buffer.size == self.buffer.T)
         # --overlap_wm: capture wm_update on a dedicated side stream. Numerically identical to the
         # main-stream path (Graphed syncs after each call); true concurrency with policy_update is
         # deferred until the wm snapshot refactor (mirrors instantTrack WM_SYNC).
-        self._g_wm = Graphed(self.wm_update, full, own_stream=bool(c.overlap_wm))
+        self._g_wm = Graphed(self.wm_update, full, own_stream=bool(c.perf_sched.overlap_wm))
         self._g_pi = Graphed(self.policy_update, full)
         # Phase 6 (T7): collect_graph / overlap / compile scheduling. All inert when flags are off.
         self._cg = None          # collect-graph static state; None → collect is the eager EagerRunner.collect
         self._cg_failed = False  # wp capture unsupported on this env → eager fallback (numerically identical)
         self._compiled_fns = []
         self._apply_compile(c)
-        if c.collect_graph:
+        if c.perf_sched.collect_graph:
             self._init_collect_graph()
 
     # ------------------------------------------------------------------ compile hooks
@@ -110,14 +110,14 @@ class CUDAGraphRunner(EagerRunner):
         to pre-T7). Compiled functions are reassigned on the instances; if a compiled call later errors
         inside graph capture, the caller falls back to eager execution (numerically identical).
         """
-        if not (c.static_compile or c.compile_more):
+        if not (c.perf_sched.static_compile or c.perf_sched.compile_more):
             return
         targets = []
-        if c.static_compile:
+        if c.perf_sched.static_compile:
             targets += [("mdp.reward", self.mdp, "reward"),
                         ("mdp.termination", self.mdp, "termination"),
                         ("mdp.obs", self.mdp, "obs")]
-        if c.compile_more:
+        if c.perf_sched.compile_more:
             targets += [("motion.goal", self.motion, "goal")]
         n = 0
         for _label, obj, attr in targets:
@@ -129,18 +129,18 @@ class CUDAGraphRunner(EagerRunner):
                 pass
         self._compiled_fns = targets
         print(f"--compile: torch.compile applied to {n} function(s) "
-              f"(static_compile={c.static_compile}, compile_more={c.compile_more})", flush=True)
+              f"(static_compile={c.perf_sched.static_compile}, compile_more={c.perf_sched.compile_more})", flush=True)
 
     # ------------------------------------------------------------------ collect_graph
     def _init_collect_graph(self):
         c = self.cfg
         self._cg = {"calls": 0, "out": None, "graph": None, "wp_graph": None}
-        if c.overlap_collect:
+        if c.perf_sched.overlap_collect:
             self._pi_act = copy.deepcopy(self.pi).requires_grad_(False)
             self._ovl_keys = list(self.buffer.fields)
             self._ovl_pend = []
         print("--collect_graph: collect capture enabled "
-              f"(overlap_collect={c.overlap_collect}, reset_masked={c.reset_masked})", flush=True)
+              f"(overlap_collect={c.perf_sched.overlap_collect}, reset_masked={c.env_reward.reset_masked})", flush=True)
 
     @torch.no_grad()
     def _collect_core(self):
@@ -154,15 +154,15 @@ class CUDAGraphRunner(EagerRunner):
         oh_new = torch.where(fresh[:, None, None], o_exp,
                              torch.cat((oh[:, 1:], o.unsqueeze(1)), dim=1))
         g = self._goal(env.f, env.state()[1])
-        if c.overlap_collect:
+        if c.perf_sched.overlap_collect:
             a = self._pi_act(oh_new, g)
         else:
             self.pi.obs_norm.update(o)
             self.pi.update_goal_norm(g)
             a = self.pi(oh_new, g)
-        a = torch.clamp(a + c.action_noise * torch.randn_like(a), -20.0, 20.0)
+        a = torch.clamp(a + c.optimizer.action_noise * torch.randn_like(a), -20.0, 20.0)
         out = env.step_core(a)
-        if c.overlap_collect:
+        if c.perf_sched.overlap_collect:
             stash = {k: out[k].clone() for k in self._ovl_keys}
             stash["o"], stash["g"] = o.clone(), g.clone()
         else:
@@ -179,7 +179,7 @@ class CUDAGraphRunner(EagerRunner):
         env.f, env.ep_step, env.a_prev = cg["f"], cg["ep_step"], cg["a_prev"]
         core = {"done": out["done"], "term": out["term"], "f": out["f"],
                 "r_mean": out["r"].mean() / R.MAX_STEP_REWARD}
-        if c.reset_masked:
+        if c.env_reward.reset_masked:
             out = env.step_tail_masked(out)
             n_done = out["n_done"]
             nan = torch.full((), float("nan"), device=self.dev)
@@ -187,7 +187,7 @@ class CUDAGraphRunner(EagerRunner):
             core["ep_ret"] = torch.where(n_done > 0, out["ep_ret_norm_sum"] / n_done.clamp(min=1), nan)
             core["term_sum"] = out["term"].float().sum()
             core["done_sum"] = n_done
-        if c.overlap_collect:
+        if c.perf_sched.overlap_collect:
             core["stash"] = stash
         return core
 
@@ -254,8 +254,8 @@ class CUDAGraphRunner(EagerRunner):
             except Exception:
                 self._cg_failed = True
                 return super().collect(n_steps - i, stats)
-            self.sim_steps += c.num_envs
-            if c.overlap_collect:
+            self.sim_steps += c.rollout.num_envs
+            if c.perf_sched.overlap_collect:
                 st = {k: v.clone() for k, v in core["stash"].items()}
                 st["r_mean"] = core["r_mean"].clone()
                 for _ks, kc in (("ep_len", "ep_len"), ("ep_ret", "ep_ret"),
@@ -264,7 +264,7 @@ class CUDAGraphRunner(EagerRunner):
                 self._ovl_pend.append(st)
                 continue
             stats["r"].append(core["r_mean"].clone())
-            if c.reset_masked:
+            if c.env_reward.reset_masked:
                 for ks, kc in (("ep_len", "ep_len"), ("ep_ret", "ep_ret"),
                                ("term", "term_sum"), ("done", "done_sum")):
                     stats[ks].append(core[kc].clone())
@@ -275,7 +275,7 @@ class CUDAGraphRunner(EagerRunner):
                 stats["ep_ret"].append(out["ep_ret_norm"].mean())
                 stats["term"].append(core["term"].float().sum())
                 stats["done"].append(core["done"].float().sum())
-        if c.overlap_collect:
+        if c.perf_sched.overlap_collect:
             self._ovl_ingest(stats)
 
     @torch.no_grad()

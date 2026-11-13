@@ -2,7 +2,7 @@
 
 Phase 0 smoke target::
 
-    python -m mimic.train --task tracking --robot g1 --preset supermimic \\
+    python -m mimic.train --task tracking --robot g1 --preset supermimic \
         --backend eager --iterations 3 --num_envs 64
 
 runs on CPU when CUDA is unavailable (fp32, no crash). To exercise the policy/critic
@@ -16,6 +16,12 @@ import argparse
 import sys
 from pathlib import Path
 
+import os
+import os.path as osp
+ROOT_DIR = osp.abspath(osp.join(osp.dirname(__file__), "../.."))
+SOURCE_DIR = osp.abspath(osp.join(ROOT_DIR, "src"))
+os.chdir(ROOT_DIR)
+sys.path.insert(0, SOURCE_DIR)
 
 def _bootstrap_paths() -> None:
     """Make ``src/`` importable before any task import (Phase 5: no instantTrack path injection)."""
@@ -77,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
             cfg = get_preset(name)
             deferred = DEFERRED_FLAGS.get(name, [])
             tag = "  (<100% faithful: deferred flags)" if deferred else ""
-            print(f"  {name:14s} backend={cfg.backend:10s}{tag}")
+            print(f"  {name:14s} backend={cfg.selection.backend:10s}{tag}")
             if deferred:
                 print(f"{'':16s}deferred -> later phase: {', '.join(deferred)}")
         return 0
@@ -96,4 +102,20 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.argv += [
+        "--preset",
+        "nablamimic",
+        "--iterations",
+        "100000",
+        "--num_envs",
+        "1024",
+        "--run_dir",
+        "./runs/nablamimic_full",
+        "--ckpt_every",
+        "5000",
+        "--log_every",
+        "100",
+        "--seed",
+        "0",
+    ]
     raise SystemExit(main())

@@ -159,7 +159,7 @@ class PPO:
         X_old = X_all[:-1].detach()                 # (HZ, B, D) critic pre-state inputs
         with torch.no_grad():
             logp_old = gauss_logp(A, A, log_std)    # (HZ, B)
-            adv, ret = gae(rews, dones, V_old, cfg.gamma, cfg.lam)
+            adv, ret = gae(rews, dones, V_old, cfg.optimizer.gamma, cfg.optimizer.lam)
             adv = normalize_advantages(adv)
         N = HZ * B
         A_f = A.reshape(N, -1)
@@ -171,8 +171,8 @@ class PPO:
         v_old_f = V_old[:-1].reshape(N)
         logp_old_f = logp_old.reshape(N)
 
-        epochs = int(cfg.critic_epochs)
-        minibatches = max(int(cfg.critic_minibatches), 1)
+        epochs = int(cfg.critic.critic_epochs)
+        minibatches = max(int(cfg.critic.critic_minibatches), 1)
         mb = max(N // minibatches, 1)
         old_log_std = log_std.detach()
         params = list(pi.parameters()) + list(critic.parameters())
@@ -194,8 +194,8 @@ class PPO:
                 runner.opt_v.zero_grad(set_to_none=True)
                 loss.backward()
                 gn = nn.utils.clip_grad_norm_(params, MAX_GRAD_NORM)
-                if cfg.pi_clip_value > 0:
-                    nn.utils.clip_grad_value_(params, cfg.pi_clip_value)
+                if cfg.systems.pi_clip_value > 0:
+                    nn.utils.clip_grad_value_(params, cfg.systems.pi_clip_value)
                 # rsl_rl adaptive-KL lr (ppo.py L266-269): adjust the optimizer lr
                 # in place, within [1e-5, 1e-2]. Eager only — the capturable
                 # (cuda_graph) path keeps its scheduled tensor lr (PPO is eager-focused).

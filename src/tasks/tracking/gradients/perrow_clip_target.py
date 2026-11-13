@@ -166,7 +166,7 @@ class PerRowClipThenTarget:
 
     def __init__(self, cfg):
         self.cfg = cfg
-        self._kwin = max(int(cfg.at_kwin), 1)
+        self._kwin = max(int(cfg.action_target.at_kwin), 1)
         self._count = 0        # windows ever pushed (-> slot = count % kwin)
         self._it = 0           # AT-update count (-> cosine anneal fraction)
         self._buf = None       # lazily allocated: dict of (kwin, HZ, B, ...) tensors
@@ -174,8 +174,8 @@ class PerRowClipThenTarget:
 
     # -- effective delta with optional cosine anneal (train.py L498-501) --------
     def _effective_delta(self) -> float:
-        return cosine_delta(float(self.cfg.at_delta), float(self.cfg.at_delta_floor),
-                            self._it, int(self.cfg.lr_decay_iters))
+        return cosine_delta(float(self.cfg.action_target.at_delta), float(self.cfg.action_target.at_delta_floor),
+                            self._it, int(self.cfg.lr_schedule.lr_decay_iters))
 
     def _ensure_buf(self, HZ: int, B: int, nu: int, h_shape: tuple,
                     goal_dim: int, device, dtype) -> None:
@@ -192,7 +192,7 @@ class PerRowClipThenTarget:
     def process(self, runner, data) -> tuple[torch.Tensor, torch.Tensor]:
         cfg = self.cfg
         J = data["J"]
-        if cfg.at_steps == 0:
+        if cfg.action_target.at_steps == 0:
             # degenerate: pure direct BPTT (spec F3.2) — no clip, no target, no
             # buffer allocation. Byte-exact for the 4 presets that keep
             # at_steps == 0 (NFR-1 / NFR-7). Lazy import avoids a package cycle.
@@ -204,7 +204,7 @@ class PerRowClipThenTarget:
         As = data["As"]   # list[Tensor (B, nu)] — imagined actions, graph -> pi
         Hs = data["Hs"]   # list[Tensor (B, Hh, obs_dim)] — policy input per step
         Gs = data["Gs"]   # list[Tensor (B, goal_dim)] — policy goal per step
-        kappa = cfg.act_cot_clip
+        kappa = cfg.action_target.act_cot_clip
         action_scale = getattr(runner.env, "alpha", None)
         if action_scale is None:
             action_scale = 1.0
@@ -257,8 +257,8 @@ class PerRowClipThenTarget:
         # 4. dedicated regression Adam (at_lr > 0) else reuse opt_pi (train.py L421).
         #    at_opt is NOT in the runner's (opt_wm, opt_pi, opt_v) LR-schedule
         #    tuple (runner.py L733) -> its lr is never overwritten by the runner.
-        if float(cfg.at_lr) > 0.0 and self.at_opt is None:
-            self.at_opt = torch.optim.Adam(runner.pi.parameters(), lr=float(cfg.at_lr),
+        if float(cfg.action_target.at_lr) > 0.0 and self.at_opt is None:
+            self.at_opt = torch.optim.Adam(runner.pi.parameters(), lr=float(cfg.action_target.at_lr),
                                            betas=(0.9, 0.95), eps=AT_EPS)
         opt = self.at_opt if self.at_opt is not None else runner.opt_pi
 
@@ -268,7 +268,7 @@ class PerRowClipThenTarget:
                                       self._buf["goal"], self._buf["w"])
         reg_loss = loss.detach()  # last-resort reporting value
         gn = torch.zeros((), device=J.device)
-        for _ in range(int(cfg.at_steps)):
+        for _ in range(int(cfg.action_target.at_steps)):
             si = torch.randint(0, nfill, (AT_BATCH,), device=J.device)
             ti = torch.randint(0, HZ, (AT_BATCH,), device=J.device)
             ei = torch.randint(0, B, (AT_BATCH,), device=J.device)
@@ -283,8 +283,8 @@ class PerRowClipThenTarget:
             reg_loss = per.sum() / wb.sum().clamp(min=1.0)
             reg_loss.backward()
             gn = nn.utils.clip_grad_norm_(runner.pi.parameters(), 1.0)
-            if cfg.pi_clip_value > 0:
-                nn.utils.clip_grad_value_(runner.pi.parameters(), cfg.pi_clip_value)
+            if cfg.systems.pi_clip_value > 0:
+                nn.utils.clip_grad_value_(runner.pi.parameters(), cfg.systems.pi_clip_value)
             if torch.isfinite(gn):
                 opt.step()
         return reg_loss.detach(), gn.detach()

@@ -97,7 +97,7 @@ def test_flat_hist_override_syncs_into_populated_env_cfg(name):
     # change vs. pre-migration (AC-9: override behavior unchanged). Covered for
     # both the baseline (supermimic) and an algo with non-trivial overrides
     # (nablamimic) to prove the sync is algo-independent.
-    from tasks.tracking.config.robots.g1 import registry
+    from tasks.tracking.config.robots import registry
 
     cfg = registry.assemble_algo(name)
     assert cfg.env_cfg is not None and cfg.env_cfg.observations.hist == 10
@@ -113,7 +113,7 @@ def test_flat_hist_override_syncs_into_populated_env_cfg(name):
 def test_env_cfg_override_wins_over_flat_hist_in_with_overrides(name):
     # Precedence: when env_cfg is explicitly overridden it is authoritative; the
     # flat hist must not be synced into it (which would clobber the typed choice).
-    from tasks.tracking.config.robots.g1 import registry
+    from tasks.tracking.config.robots import registry
 
     cfg = registry.assemble_algo(name)
     env = TrackingEnvCfg(observations=ObservationsCfg(hist=5))

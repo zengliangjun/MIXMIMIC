@@ -1,18 +1,14 @@
-"""SuperMimic algorithm package — registers its 5 config entry-points at import.
+"""SuperMimic algorithm package — registers its preset factory at import.
 
-Importing this package (triggered lazily by :func:`registry.load_algo_configs`)
+Importing this package (triggered lazily by :func:`registry.assemble_algo`)
 runs :func:`register_algo`, exactly like the dynamics / gradient registries in
-``mimic.config``.
+``mimic.config``. The algorithm is expressed directly as an
+:class:`AlgorithmPreset` in :mod:`.preset`.
 """
 from __future__ import annotations
 
-from tasks.tracking.config.robots.g1.registry import register_algo
+from tasks.tracking.config.robots.registry import register_algo
 
-register_algo(
-    "supermimic",
-    g1_cfg="tasks.tracking.config.robots.g1.g1_cfg:G1RobotCfg",
-    env_cfg="tasks.tracking.config.robots.g1.supermimic.env_cfg:make_env_cfg",
-    wm_cfg="tasks.tracking.config.robots.g1.supermimic.wm_cfg:SuperMimicWMCfg",
-    envrl_cfg="tasks.tracking.config.robots.g1.supermimic.envrl_cfg:SuperMimicEnvRLCfg",
-    wmrl_cfg="tasks.tracking.config.robots.g1.supermimic.wmrl_cfg:SuperMimicWMRLCfg",
-)
+from .preset import make_preset
+
+register_algo("supermimic", make_preset)

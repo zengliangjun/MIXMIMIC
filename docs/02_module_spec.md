@@ -48,18 +48,17 @@ MIXMIMIC/
 │   │       │   │   ├── env_cfg.py      # Phase 7：TrackingEnvCfg 组件配置（rewards/terminations/observations/events/commands/action/scene）+ 序列化
 │   │       │   │   ├── env_cfgs.py     # build_g1_runtime：消费 env_cfg，组装 spec/kin/motion/mdp/terms
 │   │       │   │   ├── motion_cfg.py
-│   │       │   │   ├── presets.py      # get_preset：5 算法全量走 robots/g1/registry（Phase 8/9），旧 PRESETS dict 已退役（空）
+│   │       │   │   ├── presets.py      # get_preset：5 算法全量走 robots/registry（Phase 8/9），旧 PRESETS dict 已退役（空）
 │   │       │   │   └── term_overrides.py  # deprecated（Phase 7）：term_overrides dict → env_cfg.rewards/terminations 的兼容别名
-│   │       │   └── robots/g1/          # Phase 8：按算法子目录组织的 5 配置注册中心（无 gymnasium 依赖）
-│   │       │       ├── base.py         # BaseWMCfg / BaseEnvRLCfg / BaseWMRLCfg（默认值 == AlgorithmPreset 对应字段）
-│   │       │       ├── g1_cfg.py       # G1RobotCfg（robot="g1" + 惰性 spec 引用，共享）
-│   │       │       ├── registry.py     # register_algo / load_algo_configs / assemble_algo / list_algos（entry-point 字符串惰性解析）
-│   │       │       ├── adapter.py      # project_to_preset：5 配置 → AlgorithmPreset 单向投影 + 双源收敛
-│   │       │       ├── supermimic/     # 每算法：env_cfg.py / wm_cfg.py / envrl_cfg.py / wmrl_cfg.py + __init__.py（导入触发注册）
-│   │       │       ├── instanttrack/
-│   │       │       ├── blinkmimic/
-│   │       │       ├── nablamimic/     # Phase 9：horizon=64 / action_noise=0.05 / iterations=400k + action-target recipe
-│   │       │       └── shac/           # Phase 9：subclass nablamimic，重置 clip/target（gradient=direct_bptt）
+│   │       │   └── robots/            # Phase 8：机器人无关的算法 preset 注册中心（无 gymnasium 依赖）+ 各机器人子目录
+│   │       │       ├── registry.py    # register_algo / assemble_algo / list_algos（算法子包惰性导入触发注册）
+│   │       │       └── g1/            # G1：per-algo preset 包 + 机器人资产
+│   │       │           ├── assets/g1_spec.py  # G1 RobotSpec 源（SPEC / MJCF / LAFAN1；_resolve_data_dir 解析资产路径）
+│   │       │           ├── supermimic/     # 每算法：preset.py（make_preset → AlgorithmPreset）+ __init__.py（导入触发注册）
+│   │       │           ├── instanttrack/
+│   │       │           ├── blinkmimic/
+│   │       │           ├── nablamimic/     # Phase 9：horizon=64 / action_noise=0.05 / iterations=400k + action-target recipe（gradient=perrow_clip_target）
+│   │       │           └── shac/           # Phase 9：nablamimic 子集，重置 clip/target（gradient=direct_bptt）
 │   │       └── rl/
 │   │           ├── __init__.py
 │   │           ├── runner.py           # EagerRunner（Phase 0）
@@ -330,7 +329,7 @@ Layer 2  config/g1/env_cfgs.py::unitree_g1_env_cfg(play)  → ManagerBasedRlEnvC
 Layer 3  config/g1/motion_cfg.py::MotionCfg
          数据路径、src_fps、K、hist、bin
 Layer 4  config/g1/presets.py::get_preset()
-         全部 5 算法由 config/robots/g1/registry 投影（Phase 8/9，见 §6.1.2）；
+         全部 5 算法由 config/robots/registry 组装（Phase 8/9，见 §6.1.2）；
          旧 PRESETS dict 已退役（空），xmimic 未接入
 ```
 

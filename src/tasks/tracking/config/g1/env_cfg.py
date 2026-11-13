@@ -160,7 +160,7 @@ def make_default_env_cfg() -> TrackingEnvCfg:
     Imports ``g1_spec`` lazily (only the action component needs the robot spec
     constants), so this module can be imported without the G1 data dir resolved.
     """
-    from tasks.tracking.config.g1.g1_spec import SPEC
+    from tasks.tracking.config.robots.g1.assets.g1_spec import SPEC
 
     return TrackingEnvCfg(
         rewards=RewardCfg(),

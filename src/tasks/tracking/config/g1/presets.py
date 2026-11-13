@@ -5,14 +5,11 @@ into the layered config (see docs/03_migration_mapping.md §4).
 
 **Phase 8/9 reorganization (config registry):** every algorithm
 (``supermimic`` / ``instanttrack`` / ``blinkmimic`` / ``nablamimic`` / ``shac``)
-lives as 5 per-algorithm config objects under
-``tasks/tracking/config/robots/g1/<algo>/`` and is projected into an
-``AlgorithmPreset`` on demand by
-:func:`tasks.tracking.config.robots.g1.registry.assemble_algo`
-(via :func:`tasks.tracking.config.robots.g1.adapter.project_to_preset`). The 5
-configs are the single authoritative source; ``AlgorithmPreset`` degrades to a
-compatibility projection, so the existing ``get_preset -> build_runner`` entry
-works unchanged (runner zero-touch).
+directly expresses itself as an ``AlgorithmPreset`` in
+``tasks/tracking/config/robots/g1/<algo>/preset.py`` and is assembled on demand
+by :func:`tasks.tracking.config.robots.registry.assemble_algo`. The per-algo
+``make_preset`` factory is the single authoritative source; the existing
+``get_preset -> build_runner`` entry works unchanged (runner zero-touch).
 
 The legacy flat ``PRESETS`` dict is **retired** (empty) — no algorithm is
 materialized there, so there is no dual source of truth (spec AC-5). Only
@@ -64,20 +61,20 @@ def _registry():
     """Lazy accessor for the per-algorithm config registry.
 
     Imported on demand (not at module top) to avoid any import-cycle risk: the
-    algo subpackages import ``registry`` at import time, and ``registry``
-    imports ``adapter`` (which lazily imports ``mimic.config``). presets sits
-    downstream of all of them, so a top-level import would be safe today, but
-    the lazy shape matches the dynamics / gradient registry pattern and stays
-    robust to future reordering.
+    algo subpackages import ``registry`` at import time, and each algo's
+    ``preset`` module imports ``mimic.config``. presets sits downstream of all
+    of them, so a top-level import would be safe today, but the lazy shape
+    matches the dynamics / gradient registry pattern and stays robust to future
+    reordering.
     """
-    from tasks.tracking.config.robots.g1 import registry
+    from tasks.tracking.config.robots import registry
     return registry
 
 
 def get_preset(name: str) -> AlgorithmPreset:
     """Return a fresh AlgorithmPreset for ``name`` (a copy; callers may mutate).
 
-    Every preset is projected from the 5-config registry via
+    Every preset is assembled from the per-algorithm registry via
     :func:`registry.assemble_algo` (the legacy flat ``PRESETS`` dict is retired).
     The returned object is always a fresh instance, so callers can layer
     overrides via ``with_overrides`` without touching the source configs.

@@ -64,10 +64,10 @@ class JaxRunner:
         self._require_jax()
         step = jax.jit(_jax_step)
         key = jax.random.PRNGKey(0)
-        for it in range(int(self.cfg.iterations)):
+        for it in range(int(self.cfg.update_loop.iterations)):
             key = jax.random.fold_in(key, it)
             step(key)  # first call compiles XLA; later calls replay
-        print(f"done: {self.cfg.iterations} jax_1gpu iterations on {jax.default_backend()}", flush=True)
+        print(f"done: {self.cfg.update_loop.iterations} jax_1gpu iterations on {jax.default_backend()}", flush=True)
         return 0
 
     def train(self) -> int:

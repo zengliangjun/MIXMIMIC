@@ -20,14 +20,18 @@ defaults turns it red.
 """
 from __future__ import annotations
 
-import dataclasses
 import json
 import os
 
 import pytest
 
-from mimic.config import AlgorithmPreset, cfg_from_dict, cfg_to_dict, validate
-from tasks.tracking.config.robots.g1 import registry
+from mimic.config import (
+    cfg_from_dict,
+    cfg_to_dict,
+    flat_tuple_field_names,
+    validate,
+)
+from tasks.tracking.config.robots import registry
 
 FIXTURE = os.path.join(
     os.path.dirname(__file__), "fixtures", "algo_registry_baseline.json"
@@ -42,11 +46,10 @@ with open(FIXTURE) as _f:
 # captured; this test never reads the implementation, only the frozen snapshot.
 ALGOS = sorted(SNAPSHOT)
 
-# Tuple-typed AlgorithmPreset fields (the fixture serializes tuples as lists).
-_TUPLE_FIELDS = {
-    f.name for f in dataclasses.fields(AlgorithmPreset)
-    if "tuple" in str(f.type)
-}
+# Tuple-typed flat AlgorithmPreset fields (the fixture serializes tuples as lists).
+# Phase 2: AlgorithmPreset is componentized; enumerate flat tuple fields via the
+# routing registry (dataclasses.fields() now returns only component-typed fields).
+_TUPLE_FIELDS = flat_tuple_field_names()
 
 
 # --- TR-6.1: projection equals the frozen snapshot, field by field ---
@@ -81,20 +84,21 @@ def test_tuple_fields_match_element_wise(name):
     # this pins the contract that no tuple element silently drifts.
     preset = registry.assemble_algo(name)
     ref = SNAPSHOT[name]
-    for f in dataclasses.fields(preset):
-        if f.name in _TUPLE_FIELDS:
-            actual = getattr(preset, f.name)
-            if actual is None or ref[f.name] is None:
-                # Optional tuple knobs (e.g. Phase 10 term_penalty) may be None on
-                # both sides; element-wise list() would crash on None.
-                assert actual == ref[f.name], (
-                    f"{name}.{f.name}: expected {ref[f.name]!r} got {actual!r}"
-                )
-                continue
-            actual = list(actual)
-            assert actual == ref[f.name], (
-                f"{name}.{f.name}: expected {ref[f.name]!r} got {actual!r}"
+    # Phase 2: iterate the flat tuple field names directly (the preset is
+    # componentized, so dataclasses.fields(preset) no longer enumerates them).
+    for fname in _TUPLE_FIELDS:
+        actual = getattr(preset, fname)
+        if actual is None or ref[fname] is None:
+            # Optional tuple knobs (e.g. Phase 10 term_penalty) may be None on
+            # both sides; element-wise list() would crash on None.
+            assert actual == ref[fname], (
+                f"{name}.{fname}: expected {ref[fname]!r} got {actual!r}"
             )
+            continue
+        actual = list(actual)
+        assert actual == ref[fname], (
+            f"{name}.{fname}: expected {ref[fname]!r} got {actual!r}"
+        )
 
 
 # --- TR-6.2: projected preset validates and round-trips losslessly ---

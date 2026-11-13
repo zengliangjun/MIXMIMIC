@@ -1,22 +1,14 @@
-"""NablaMimic algorithm package — registers its 5 config entry-points at import.
+"""NablaMimic algorithm package — registers its preset factory at import.
 
-Importing this package (triggered lazily by :func:`registry.load_algo_configs`)
-runs :func:`register_algo`. NablaMimic uses the ``perrow_clip_target``
-action-target gradient recipe (vs. the registry default ``direct_bptt``), so
-``gradient`` is set explicitly here; ``task`` / ``robot`` / ``dynamics`` take the
-registry defaults (they coincide with the legacy preset, verified by the frozen
-baseline fixture).
+Importing this package (triggered lazily by :func:`registry.assemble_algo`)
+runs :func:`register_algo`. The algorithm is expressed directly as an
+:class:`AlgorithmPreset` in :mod:`.preset` (which sets the
+``perrow_clip_target`` gradient).
 """
 from __future__ import annotations
 
-from tasks.tracking.config.robots.g1.registry import register_algo
+from tasks.tracking.config.robots.registry import register_algo
 
-register_algo(
-    "nablamimic",
-    g1_cfg="tasks.tracking.config.robots.g1.g1_cfg:G1RobotCfg",
-    env_cfg="tasks.tracking.config.robots.g1.nablamimic.env_cfg:make_env_cfg",
-    wm_cfg="tasks.tracking.config.robots.g1.nablamimic.wm_cfg:NablaMimicWMCfg",
-    envrl_cfg="tasks.tracking.config.robots.g1.nablamimic.envrl_cfg:NablaMimicEnvRLCfg",
-    wmrl_cfg="tasks.tracking.config.robots.g1.nablamimic.wmrl_cfg:NablaMimicWMRLCfg",
-    gradient="perrow_clip_target",
-)
+from .preset import make_preset
+
+register_algo("nablamimic", make_preset)

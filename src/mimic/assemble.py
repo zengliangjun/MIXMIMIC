@@ -41,7 +41,7 @@ def build_runner(preset_name: str = "supermimic", robot: str = "g1", task: str =
 
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    runner_cls = get_runner(cfg.backend)
+    runner_cls = get_runner(cfg.selection.backend)
     runner = runner_cls(cfg, device)
     runner.preset_name = preset_name   # audit metadata written into checkpoint args
     return runner

@@ -26,8 +26,8 @@ def direct_bptt_step(runner, J: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     runner.opt_pi.zero_grad(set_to_none=True)
     loss.backward()
     gn = nn.utils.clip_grad_norm_(runner.pi.parameters(), 1.0)
-    if cfg.pi_clip_value > 0:
-        nn.utils.clip_grad_value_(runner.pi.parameters(), cfg.pi_clip_value)
+    if cfg.systems.pi_clip_value > 0:
+        nn.utils.clip_grad_value_(runner.pi.parameters(), cfg.systems.pi_clip_value)
     if runner.capturable:
         finite = torch.isfinite(gn)
         runner.nonfinite.add_((~finite).long())

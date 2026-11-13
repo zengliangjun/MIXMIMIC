@@ -22,8 +22,8 @@ from tasks.tracking.config.g1.env_cfg import (
     env_cfg_to_dict,
     make_default_env_cfg,
 )
-from tasks.tracking.config.g1.g1_spec import SPEC
 from tasks.tracking.config.g1.motion_cfg import MotionCfg
+from tasks.tracking.config.robots.g1.assets.g1_spec import SPEC
 from tasks.tracking.mdp.rewards import RewardCfg
 
 
