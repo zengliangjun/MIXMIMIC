@@ -11,12 +11,13 @@ The returned preset is a fresh instance (callers may mutate it via
 from __future__ import annotations
 
 from mimic.config import AlgorithmPreset
-from tasks.tracking.config.g1.env_cfg import make_default_env_cfg
+from tasks.tracking.config.env_cfg import make_default_env_cfg
+from tasks.tracking.config.g1.spec import g1_spec
 
 
 def make_preset() -> AlgorithmPreset:
     """Return a fresh SuperMimic preset (= component defaults + default env)."""
-    env = make_default_env_cfg()
+    env = make_default_env_cfg(spec=g1_spec())
     return AlgorithmPreset(
         # dual-source convergence (env_cfg authoritative)
         num_envs=env.scene.num_envs,

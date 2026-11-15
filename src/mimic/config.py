@@ -302,7 +302,7 @@ def cfg_to_dict(cfg: AlgorithmPreset) -> dict:
             d[f.name] = _jsonable(getattr(comp, f.name))
     d["term_overrides"] = _jsonable(cfg.term_overrides)
     if cfg.env_cfg is not None:
-        from tasks.tracking.config.g1.env_cfg import env_cfg_to_dict
+        from tasks.tracking.config.env_cfg import env_cfg_to_dict
         d["env_cfg"] = env_cfg_to_dict(cfg.env_cfg)
     else:
         d["env_cfg"] = None
@@ -336,7 +336,7 @@ def cfg_from_dict(d: dict) -> AlgorithmPreset:
     cfg = AlgorithmPreset(**flat, **nested)
     raw = d.get("env_cfg", None)
     if raw is not None:
-        from tasks.tracking.config.g1.env_cfg import env_cfg_from_dict as _env_from
+        from tasks.tracking.config.env_cfg import env_cfg_from_dict as _env_from
         cfg = dataclasses.replace(cfg, env_cfg=_env_from(raw))
     return cfg
 

@@ -1,7 +1,7 @@
 """Stateful MDP holder for the tracking task, migrated from instantTrack ``mdp.MDP``.
 
 This is the runtime-side object consumed by the imagined-rollout path
-(:class:`tasks.tracking.rl.runner.EagerRunner`) and the sensing pipeline
+(:class:`tasks.tracking.rl.runners.eager.EagerRunner`) and the sensing pipeline
 (:class:`tasks.tracking.rl.env.TrackingSim` builds it via ``build_g1_runtime``).
 It holds the robot kinematics, reference motion, default posture, the sim-context
 dimension, the (mutable) reward cfg, and the cached observation-noise / soft-joint
@@ -61,10 +61,10 @@ class MDP:
         if cfg is None:
             cfg = RewardCfg()  # NOTE: shared default singleton; callers pass a fresh cfg
         if tcfg is None:
-            # Lazy import to avoid a tasks.tracking.mdp <-> config.g1.env_cfg cycle:
-            # env_cfg imports tasks.tracking.mdp.rewards at module load, while this
-            # module is imported by tasks.tracking.mdp.__init__ (which loads first).
-            from tasks.tracking.config.g1.env_cfg import TerminationsCfg
+            # Lazy import to avoid a tasks.tracking.mdp <-> config.term_set cycle:
+            # term_set imports tasks.tracking.mdp.* at module load, while this module
+            # is imported by tasks.tracking.mdp.__init__ (which loads first).
+            from tasks.tracking.config.env_cfg import TerminationsCfg
             tcfg = TerminationsCfg()
         self.kin, self.motion, self.cfg, self.tcfg = kin, motion, cfg, tcfg
         self.default_q = default_q

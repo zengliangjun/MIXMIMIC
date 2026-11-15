@@ -13,7 +13,7 @@ bit-exact. Only two things differ from the instantTrack original:
    shared workspace files, not a Python dependency.
 
 This module is the single source of truth for G1 equivalence (R7):
-``env_cfgs.g1_spec()`` clones :data:`SPEC` field-for-field into a fresh
+``tasks.tracking.config.g1.spec.g1_spec()`` clones :data:`SPEC` field-for-field into a fresh
 ``mimicore.robot.RobotSpec``.
 """
 

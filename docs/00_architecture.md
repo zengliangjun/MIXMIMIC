@@ -178,7 +178,7 @@ MIXMIMIC/
 │   ├── tasks/
 │   │   └── tracking/              # 一个 task = 算法家族 + 训练流程
 │   │       ├── __init__.py        # 注册 task
-│   │       ├── tracking_env_cfg.py # base env cfg：组合 obs/reward/term
+│   │       ├── mirror.py
 │   │       ├── mdp/               # 该 task 的双态 term 实现
 │   │       │   ├── observations.py
 │   │       │   ├── rewards.py
@@ -190,13 +190,22 @@ MIXMIMIC/
 │   │       ├── gradients/         # L2 主轴 B：梯度处理
 │   │       │   ├── direct_bptt.py
 │   │       │   └── perrow_clip_target.py
-│   │       ├── config/
-│   │       │   └── g1/
-│   │       │       ├── env_cfgs.py    # 机器人级 env 覆盖（继承 base）
-│   │       │       ├── motion_cfg.py  # 参考数据：路径/重采样/K 帧
-│   │       │       └── presets.py     # 算法 preset 注册表
+│   │       ├── config/                # robot 无关的 Layer-1/2/3 配置
+│   │       │   ├── term_set.py        # Layer-1：TermSet + make_base_env_cfg + scene/sim 构建（TerminationsCfg 归于此，消循环导入）
+│   │       │   ├── env_cfg.py         # Layer-3：TrackingEnvCfg 组件配置 + 序列化
+│   │       │   ├── motion_cfg.py      # Layer-3：参考数据：路径/重采样/K 帧
+│   │       │   ├── term_overrides.py  # deprecated 兼容别名
+│   │       │   ├── runtime.py         # Layer-2：build_runtime(spec,...) 组装运行时
+│   │       │   ├── g1/                # 唯一 G1 绑定层
+│   │       │   │   ├── spec.py        # g1_spec() + build_g1_runtime 包装
+│   │       │   │   └── presets.py     # 算法 preset 注册表
+│   │       │   └── robots/            # robot 无关的算法 preset 注册中心 + 各机器人子目录
 │   │       └── rl/
-│   │           └── runner.py          # 训练主循环（可被 runner_cls 替换）
+│   │           ├── env.py             # TrackingSim 模拟器
+│   │           └── runners/           # 训练主循环后端（@register_runner 注册）
+│   │               ├── eager.py       # EagerRunner（基类）
+│   │               ├── cuda_graph.py  # CUDAGraphRunner
+│   │               └── jax.py         # JaxRunner
 │   └── mimic/                    # 顶层装配 + 入口
 │       ├── __init__.py
 │       ├── train.py              # --task --preset --robot --backend --layout
@@ -216,24 +225,22 @@ MIXMIMIC/
 
 ## 7. 配置分层：不是一个大文件，而是「base + 覆盖 + preset 装配」
 
-借鉴 mjlab `config/g1/env_cfgs.py` 的继承覆盖模式，配置分 4 层，每层只关心自己的事：
+借鉴 mjlab `config/g1/env_cfgs.py` 的继承覆盖模式，配置分层组织。Phase 5 起机器人无关层已上浮到 `tasks/tracking/config/` 根，`config/g1/` 仅保留 G1 绑定：
 
 ```
-Layer 1  tracking_env_cfg.py  → make_base_env_cfg()
+Layer 1  config/term_set.py  → make_base_env_cfg(kin, default_q, ...)
          只定义「哪些 term 存在 + 默认权重」，不含机器人/数据/算法细节
-         （对应 mjlab 的 make_tracking_env_cfg）
+         （对应 mjlab 的 make_tracking_env_cfg）；TerminationsCfg / make_scene_cfg / make_sim 也在这一层
 
-Layer 2  config/g1/env_cfgs.py → unitree_g1_env_cfg(play=False)
-         cfg = make_base_env_cfg()
-         cfg.scene.entities = {"robot": get_g1_robot_cfg()}        # ① 机器人
-         cfg.terminations["ee_body_pos"].params["body_names"] = G1_ANKLES
-         return cfg                                               # ③ 仿真环境（机器人级）
+Layer 2  config/runtime.py → build_runtime(spec, device, ...)
+         机器人无关运行时装配：从任意 RobotSpec 组装 spec/kin/motion/mdp/sim_cfg/terms
+         config/g1/spec.py → build_g1_runtime(...) 是注入 g1_spec() 的薄包装（唯一 G1 绑定）
 
-Layer 3  config/g1/motion_cfg.py → MotionCfg
-         数据路径、src_fps、goal_frames K、hist、bin 大小           # ② 参考数据
+Layer 3  config/env_cfg.py → make_default_env_cfg(spec) / config/motion_cfg.py → MotionCfg
+         声明式组件配置：env_cfg（rewards/terminations/observations/...）+ motion_cfg（数据路径/src_fps/K/hist/bin）
 
-Layer 4  presets.py → PRESETS = {"blinkmimic": AlgorithmPreset(...), ...}
-         选 dynamics / gradient / backend + 调 term 权重/开关       # ⑤ 训练流程
+Layer 4  presets（config/g1/presets.py + config/robots/g1/<algo>/preset.py，经 registry 装配）
+         选 dynamics / gradient / backend + 调 term 权重/开关       # 训练流程
 ```
 
 **关键：算法 preset 不重建 env_cfg，而是在已组装的 cfg 上做「外科手术式」修改**——从 bash flag 串升级成结构化操作：
@@ -294,7 +301,7 @@ RUNNERS   = {"eager": EagerRunner, "cuda_graph": CudaGraphRunner,
 ### 9.1 obs/reward 是 term dict，增删改 = 改字典
 
 ```python
-# tracking_env_cfg.py —— base，定义 term 全集（带默认权重/默认关闭）
+# config/term_set.py —— base，定义 term 全集（带默认权重/默认关闭）
 def make_base_env_cfg() -> ManagerBasedRlEnvCfg:
     observations = {"policy": ObservationGroupCfg(terms={
         "joint_pos":    ObsTermCfg(func=obs.joint_pos,    noise=Unoise(-0.01,0.01)),

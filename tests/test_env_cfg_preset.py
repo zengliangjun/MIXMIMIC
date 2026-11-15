@@ -12,7 +12,7 @@ import json
 
 from mimic.config import AlgorithmPreset, cfg_from_dict, cfg_to_dict, validate
 from mimicore.sensing import ImuCfg, JointVelFilterCfg, SensingCfg
-from tasks.tracking.config.g1.env_cfg import (
+from tasks.tracking.config.env_cfg import (
     ObservationsCfg,
     TrackingEnvCfg,
     make_default_env_cfg,

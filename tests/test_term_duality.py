@@ -20,7 +20,7 @@ import mimicore.motion as new_motion
 import mimicore.robot as new_robot
 import mimicore.rotations as rot
 from instanttrack.g1.g1_constants import SPEC as REF_SPEC
-from tasks.tracking.config.g1.env_cfg import TerminationsCfg
+from tasks.tracking.config.env_cfg import TerminationsCfg
 from tasks.tracking.mdp import observations as O
 from tasks.tracking.mdp import rewards as R
 from tasks.tracking.mdp import terminations as T

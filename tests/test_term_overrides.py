@@ -16,7 +16,7 @@ import torch
 import mimicore.mdp_eval as meval
 import mimicore.rotations as rot
 from tasks.tracking.config.g1 import build_g1_runtime
-from tasks.tracking.config.g1.term_overrides import ALLOWED_KEYS, apply_term_overrides
+from tasks.tracking.config.term_overrides import ALLOWED_KEYS, apply_term_overrides
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -166,7 +166,7 @@ def test_override_term_height_reaches_both_tcfgs(runtime):
 def test_allowed_keys_cover_reward_and_termination_fields():
     # every field on RewardCfg (.cfg) and TerminationsCfg (.tcfg) is addressable
     # (directly or via alias); 'track' excluded.
-    from tasks.tracking.config.g1.env_cfg import TerminationsCfg
+    from tasks.tracking.config.env_cfg import TerminationsCfg
     from tasks.tracking.mdp.rewards import RewardCfg
     cfg_fields = {f.name for f in dataclasses.fields(RewardCfg)}
     tcfg_fields = {f.name for f in dataclasses.fields(TerminationsCfg)}

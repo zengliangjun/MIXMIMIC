@@ -33,7 +33,7 @@ import mimicore.rotations as rot
 from instanttrack.g1.g1_constants import SPEC as REF_SPEC
 from tasks.tracking.mdp import rewards as R
 from tasks.tracking.mdp import terminations as T
-from tasks.tracking.rl.runner import EagerRunner as Runner
+from tasks.tracking.rl.runners.eager import EagerRunner as Runner
 
 _jax_ok = importlib.util.find_spec("jax") is not None
 pytestmark = pytest.mark.skipif(not _jax_ok, reason="jax not installed (AC-2 reference)")
@@ -158,7 +158,7 @@ def test_hazard_margins_matches_bad_pose_thresholds():
     of truth (the shared ``_height_tilt_errors`` helper).
     """
     _, _, motion, J = _build_mdp()
-    from tasks.tracking.config.g1.env_cfg import TerminationsCfg
+    from tasks.tracking.config.env_cfg import TerminationsCfg
 
     tcfg = TerminationsCfg()
     torch.manual_seed(11)

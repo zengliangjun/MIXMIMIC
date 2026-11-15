@@ -25,7 +25,6 @@ MIXMIMIC/
 │   ├── tasks/
 │   │   └── tracking/
 │   │       ├── __init__.py
-│   │       ├── tracking_env_cfg.py
 │   │       ├── mdp/
 │   │       │   ├── observations.py
 │   │       │   ├── rewards.py
@@ -43,13 +42,15 @@ MIXMIMIC/
 │   │       │   ├── direct_bptt.py # 逐位复现 runner 原 policy_update（Phase 3 ✅）
 │   │       │   ├── perrow_clip_target.py  # clip+RMS target 核心数学，jax bit-exact（Phase 3 ✅）
 │   │       │   └── ppo.py         # deferred：PPO 收编（独立评估范围）
-│   │       ├── config/
-│   │       │   ├── g1/
-│   │       │   │   ├── env_cfg.py      # Phase 7：TrackingEnvCfg 组件配置（rewards/terminations/observations/events/commands/action/scene）+ 序列化
-│   │       │   │   ├── env_cfgs.py     # build_g1_runtime：消费 env_cfg，组装 spec/kin/motion/mdp/terms
-│   │       │   │   ├── motion_cfg.py
-│   │       │   │   ├── presets.py      # get_preset：5 算法全量走 robots/registry（Phase 8/9），旧 PRESETS dict 已退役（空）
-│   │       │   │   └── term_overrides.py  # deprecated（Phase 7）：term_overrides dict → env_cfg.rewards/terminations 的兼容别名
+│   │       ├── config/               # Phase 5 起：机器人无关层上浮到根，g1/ 仅保留 G1 绑定
+│   │       │   ├── term_set.py      # Layer-1：term 全集 + make_base_env_cfg/make_scene_cfg/make_sim + TerminationsCfg
+│   │       │   ├── env_cfg.py       # Layer-3：TrackingEnvCfg 组件配置（rewards/terminations/observations/events/commands/action/scene）+ 序列化
+│   │       │   ├── motion_cfg.py    # Layer-3：MotionCfg（数据路径/src_fps/K/hist/bin）
+│   │       │   ├── term_overrides.py# deprecated（Phase 7）：term_overrides dict → env_cfg.rewards/terminations 的兼容别名
+│   │       │   ├── runtime.py       # Layer-2：build_runtime(spec,...) 机器人无关运行时装配
+│   │       │   ├── g1/              # 唯一 G1 绑定层
+│   │       │   │   ├── spec.py      # g1_spec() + build_g1_runtime 包装（注入 g1_spec 到 build_runtime）
+│   │       │   │   └── presets.py   # get_preset：5 算法全量走 robots/registry（Phase 8/9），旧 PRESETS dict 已退役（空）
 │   │       │   └── robots/            # Phase 8：机器人无关的算法 preset 注册中心（无 gymnasium 依赖）+ 各机器人子目录
 │   │       │       ├── registry.py    # register_algo / assemble_algo / list_algos（算法子包惰性导入触发注册）
 │   │       │       └── g1/            # G1：per-algo preset 包 + 机器人资产
@@ -61,17 +62,22 @@ MIXMIMIC/
 │   │       │           └── shac/           # Phase 9：nablamimic 子集，重置 clip/target（gradient=direct_bptt）
 │   │       └── rl/
 │   │           ├── __init__.py
-│   │           ├── runner.py           # EagerRunner（Phase 0）
+│   │           ├── env.py              # TrackingSim 模拟器
 │   │           ├── checkpoint.py       # ckpt save/resume/eval + 结构签名（Phase 2）
-│   │           ├── cuda_graph_runner.py  # CUDAGraphRunner（Phase 1b-2）
-│   │           └── jax_runner.py       # JaxRunner（Phase 1b-3）
+│   │           ├── jax_components.py
+│   │           ├── nets.py
+│   │           ├── objective.py
+│   │           └── runners/           # 训练主循环后端（@register_runner 注册，assemble.py 导入触发）
+│   │               ├── eager.py       # EagerRunner（基类，Phase 0）
+│   │               ├── cuda_graph.py  # CUDAGraphRunner（Phase 1b-2）
+│   │               └── jax.py         # JaxRunner（Phase 1b-3）
 │   ├── mimic/
 │   │   ├── __init__.py
 │   │   ├── train.py
 │   │   ├── assemble.py
 │   │   ├── compat.py              # 旧 ckpt 扁平 args → AlgorithmPreset（Phase 2）
 │   │   └── config.py              # Config / AlgorithmPreset dataclass + validate()
-│   └── runtimes/                  # L3 执行后端（Phase 3 从 rl/ 迁入，保持 runner.py 接口）
+│   └── runtimes/                  # L3 执行后端（Phase 3 从 rl/ 迁入，保持 rl/runners/ 接口）
 │       ├── eager.py
 │       ├── cuda_graph.py
 │       ├── jax_single.py
@@ -322,12 +328,12 @@ class IterationRunner(Protocol):
 ### 6.1 四层 cfg（无单一巨型文件）
 
 ```
-Layer 1  tracking_env_cfg.py::make_base_env_cfg()  → ManagerBasedRlEnvCfg
-         term 全集 + 默认权重（reward/contact 默认 weight=0 等）
-Layer 2  config/g1/env_cfgs.py::unitree_g1_env_cfg(play)  → ManagerBasedRlEnvCfg
-         继承 base，覆盖 robot/body_names/sim
-Layer 3  config/g1/motion_cfg.py::MotionCfg
-         数据路径、src_fps、K、hist、bin
+Layer 1  config/term_set.py::make_base_env_cfg(kin, default_q, ...)
+         term 全集 + 默认权重（reward/contact 默认 weight=0 等）；TerminationsCfg / make_scene_cfg / make_sim
+Layer 2  config/runtime.py::build_runtime(spec, device, ...)
+         机器人无关运行时装配（spec/kin/motion/mdp/sim_cfg/terms）；config/g1/spec.py::build_g1_runtime 注入 g1_spec
+Layer 3  config/env_cfg.py::make_default_env_cfg(spec) / config/motion_cfg.py::MotionCfg
+         env 组件配置（声明式、可序列化）+ 数据路径、src_fps、K、hist、bin
 Layer 4  config/g1/presets.py::get_preset()
          全部 5 算法由 config/robots/registry 组装（Phase 8/9，见 §6.1.2）；
          旧 PRESETS dict 已退役（空），xmimic 未接入
@@ -335,7 +341,7 @@ Layer 4  config/g1/presets.py::get_preset()
 
 ### 6.1.1 Phase 7：`TrackingEnvCfg` 组件配置（env 侧单源）
 
-Phase 7 引入 Isaac Lab 风格的**顶层组件配置** `TrackingEnvCfg`（`config/g1/env_cfg.py`），把 env 侧关注点拆成可组合、可序列化、默认值与现状逐字节等价的组件：
+Phase 7 引入 Isaac Lab 风格的**顶层组件配置** `TrackingEnvCfg`（`config/env_cfg.py`），把 env 侧关注点拆成可组合、可序列化、默认值与现状逐字节等价的组件：
 
 ```python
 @dataclass

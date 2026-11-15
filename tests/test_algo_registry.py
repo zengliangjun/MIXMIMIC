@@ -29,11 +29,12 @@ import pytest
 
 from mimic.config import AlgorithmPreset, cfg_to_dict
 from tasks.tracking.config.g1 import get_preset, list_presets
-from tasks.tracking.config.g1.env_cfg import (
+from tasks.tracking.config.env_cfg import (
     CommandsCfg,
     TrackingEnvCfg,
     make_default_env_cfg,
 )
+from tasks.tracking.config.g1.spec import g1_spec
 from tasks.tracking.config.robots import registry
 
 FIXTURE = os.path.join(
@@ -101,7 +102,7 @@ def test_assemble_returns_preset_with_identity(name, gradient):
     assert (p.task, p.robot, p.dynamics) == ("tracking", "g1", "learned_wm")
     assert p.gradient == gradient
     assert isinstance(p.env_cfg, TrackingEnvCfg)
-    assert p.env_cfg == make_default_env_cfg()
+    assert p.env_cfg == make_default_env_cfg(spec=g1_spec())
 
 
 # --- fresh instance + mutation isolation ---

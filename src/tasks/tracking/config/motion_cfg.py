@@ -1,11 +1,11 @@
-"""Layer-3 motion config for G1: the reference-motion library parameters.
+"""Layer-3 motion config: the reference-motion library parameters (robot-agnostic).
 
 The :class:`ReferenceMotion` library (``mimicore.motion``) resamples clips to a fixed
 control rate and bins them for return-based reset sampling. :class:`MotionCfg` is the
 documented single source for those rates; the actual library is built by
-``build_g1_runtime`` from the module constants in :mod:`mimicore.motion`, which are
-asserted equal here so the two cannot drift apart (Phase 1 will thread ``MotionCfg``
-directly into the library constructor).
+``config.runtime.build_runtime`` from the module constants in :mod:`mimicore.motion`,
+which are asserted equal here so the two cannot drift apart (Phase 1 will thread
+``MotionCfg`` directly into the library constructor).
 """
 
 from __future__ import annotations

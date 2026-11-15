@@ -36,7 +36,7 @@ class RewardCfg:
     equal the instantTrack defaults byte-for-byte.
 
     Termination thresholds (``term_height`` / ``term_tilt``) were extracted to
-    :class:`tasks.tracking.config.g1.env_cfg.TerminationsCfg` in Phase 7 (T5); this
+    :class:`tasks.tracking.config.env_cfg.TerminationsCfg` in Phase 7 (T5); this
     cfg carries reward terms only.
     """
 

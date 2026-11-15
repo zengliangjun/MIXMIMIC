@@ -15,7 +15,7 @@ import torch
 from mimic.assemble import build_runner
 from mimicore.sensing import SensingCfg, obs_noise
 from tasks.tracking.config.g1 import build_g1_runtime
-from tasks.tracking.config.g1.env_cfg import ObservationsCfg, TrackingEnvCfg, make_default_env_cfg
+from tasks.tracking.config.env_cfg import ObservationsCfg, TrackingEnvCfg, make_default_env_cfg
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 

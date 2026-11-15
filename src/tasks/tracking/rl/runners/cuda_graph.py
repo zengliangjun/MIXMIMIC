@@ -22,7 +22,7 @@ import torch
 from mimicore.registry import register_runner
 from mimicore.state import unflatten_state
 from tasks.tracking.mdp import rewards as R
-from tasks.tracking.rl.runner import EagerRunner
+from tasks.tracking.rl.runners.eager import EagerRunner
 
 
 class Graphed:

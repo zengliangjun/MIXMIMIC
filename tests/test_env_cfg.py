@@ -10,7 +10,7 @@ import dataclasses
 import pytest
 
 from mimicore.sensing import ImuCfg, JointVelFilterCfg, SensingCfg
-from tasks.tracking.config.g1.env_cfg import (
+from tasks.tracking.config.env_cfg import (
     ActionCfg,
     CommandsCfg,
     EventsCfg,
@@ -22,7 +22,8 @@ from tasks.tracking.config.g1.env_cfg import (
     env_cfg_to_dict,
     make_default_env_cfg,
 )
-from tasks.tracking.config.g1.motion_cfg import MotionCfg
+from tasks.tracking.config.motion_cfg import MotionCfg
+from tasks.tracking.config.g1.spec import g1_spec
 from tasks.tracking.config.robots.g1.assets.g1_spec import SPEC
 from tasks.tracking.mdp.rewards import RewardCfg
 
@@ -64,7 +65,7 @@ def test_default_commands_match_current():
 
 
 def test_default_action_matches_g1_spec():
-    a = make_default_env_cfg().action
+    a = make_default_env_cfg(spec=g1_spec()).action
     assert a.action_scale == SPEC.action_scale
     assert a.default_joint_pos == SPEC.default_joint_pos
 

@@ -93,7 +93,7 @@ def _e2e_enabled() -> bool:
 
 # ===========================================================================
 # Reference runner: 用 instanttrack.* 模块复刻 train.py 的 eager 路径。
-# 方法体与 tasks.tracking.rl.runner.EagerRunner 逐行对应，只是把 mimicore / tasks
+# 方法体与 tasks.tracking.rl.runners.eager.EagerRunner 逐行对应，只是把 mimicore / tasks
 # 的对象换成 instanttrack 的对象，确保两边执行的是同一套数学。
 # ===========================================================================
 class ReferenceRunner:

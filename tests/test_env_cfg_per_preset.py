@@ -11,7 +11,7 @@ import pytest
 
 from mimic.assemble import build_runner
 from mimicore.motion import CONTROL_DT
-from tasks.tracking.config.g1.env_cfg import TrackingEnvCfg
+from tasks.tracking.config.env_cfg import TrackingEnvCfg
 from tasks.tracking.mdp.rewards import RewardCfg
 
 _TINY = dict(

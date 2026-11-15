@@ -10,7 +10,7 @@ Both slices have length HZ and align with the HZ GAE targets.
 """
 import torch
 
-from tasks.tracking.rl.runner import EagerRunner as Runner
+from tasks.tracking.rl.runners.eager import EagerRunner as Runner
 
 
 def test_critic_feature_slice_pre_vs_post_shape_and_alignment():

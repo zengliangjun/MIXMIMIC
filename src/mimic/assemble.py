@@ -60,15 +60,14 @@ def build_runner(preset_name: str = "supermimic", robot: str = "g1", task: str =
     if robot != "g1":
         raise NotImplementedError(f"robot {robot!r} not available in Phase 0 (only 'g1')")
 
-    # importing the runner modules registers them in mimicore.registry.RUNNERS
-    import tasks.tracking.rl.runner  # noqa: F401
+    # importing the runner package registers every backend in mimicore.registry.RUNNERS
+    # (eager / cuda_graph / jax_1gpu) via @register_runner side-effects.
+    import tasks.tracking.rl.runners  # noqa: F401
     # importing the dynamics/gradient packages registers concrete impls in
     # DYNAMICS / GRADIENTS — must happen before validate() + runner construction
     # so registry-backed lookups see populated tables (spec F1.4 / F4).
     import tasks.tracking.dynamics  # noqa: F401  -- registers "learned_wm" / "toy" (Phase 3)
     import tasks.tracking.gradients  # noqa: F401  -- registers "direct_bptt" / "perrow_clip_target" (Phase 3)
-    import tasks.tracking.rl.cuda_graph_runner  # noqa: F401  -- registers "cuda_graph" (Phase 1b-2)
-    import tasks.tracking.rl.jax_runner  # noqa: F401  -- registers "jax_1gpu" (Phase 1b-3)
     from tasks.tracking.config.g1 import get_preset
     from mimicore.registry import get_runner
 

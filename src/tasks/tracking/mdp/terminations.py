@@ -37,7 +37,7 @@ def hazard_margins(S, motion, f):
 def bad_pose(S, motion, f, *, a, a_prev, xi, tcfg, **_):
     """Hard termination: root height error or tilt error exceeds thresholds.
 
-    ``tcfg`` is a :class:`tasks.tracking.config.g1.env_cfg.TerminationsCfg` (Phase 7
+    ``tcfg`` is a :class:`tasks.tracking.config.env_cfg.TerminationsCfg` (Phase 7
     T5: thresholds moved off ``RewardCfg`` so termination and reward configs are
     separate components).
     """

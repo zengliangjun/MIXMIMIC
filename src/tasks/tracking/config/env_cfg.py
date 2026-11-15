@@ -16,13 +16,13 @@ component configs) for the G1 tracking task. :class:`TrackingEnvCfg` groups:
 * ``action``       — :class:`ActionCfg` (action offset/scale; canonicalized in RobotSpec,
   carried here for inspectability — toggle threading deferred, Q2)
 * ``scene``        — :class:`SceneCfg` (serializable scene knobs; mjlab SceneCfg still
-  built by ``tracking_env_cfg.make_scene_cfg`` from these)
+  built by ``term_set.make_scene_cfg`` from these)
 
 Every component default equals the current hardcoded behavior byte-for-byte, so the
-default :class:`TrackingEnvCfg` is bit-exact identical to the pre-Phase-7 runtime
-(guarded by ``test_scalar_alignment`` / ``test_term_duality``). ``g1_spec`` is imported
-lazily (inside :func:`make_default_env_cfg`) so this module stays importable without the
-G1 data dir resolved.
+default :class:`TrackingEnvCfg` (with a robot ``spec`` supplied) is bit-exact identical
+to the pre-Phase-7 runtime (guarded by ``test_scalar_alignment`` / ``test_term_duality``).
+This module is robot-agnostic: the g1 layer passes ``g1_spec()`` into
+:func:`make_default_env_cfg` to populate the ``action`` component.
 
 Serialization (:func:`env_cfg_to_dict` / :func:`env_cfg_from_dict`) is json-safe
 (tuples become lists, nested dataclasses recurse), forward-compatible (missing fields
@@ -39,28 +39,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mimicore.sensing import SensingCfg
-from tasks.tracking.config.g1.motion_cfg import MotionCfg
+from tasks.tracking.config.motion_cfg import MotionCfg
+from tasks.tracking.config.term_set import TerminationsCfg  # re-exported for back-compat
 from tasks.tracking.mdp.rewards import RewardCfg
 
 
 # --------------------------------------------------------------------------- #
 # Component configs
 # --------------------------------------------------------------------------- #
-
-@dataclass
-class TerminationsCfg:
-    """Termination thresholds.
-
-    Defaults equal the instantTrack ``mdp.RewardCfg`` thresholds (0.25 / 0.8).
-    Phase 7 (T5) extracted these off ``RewardCfg`` so termination config is a
-    separate component; both reward paths read ``TerminationsCfg`` exclusively.
-    """
-
-    term_height: float = 0.25
-    """Pelvis height below which the episode terminates (m)."""
-    term_tilt: float = 0.8
-    """Cosine of the max allowed tilt; below this the episode terminates."""
-
+# TerminationsCfg lives in tasks.tracking.config.term_set (Layer-1) so the term
+# set can reference it without an import cycle; re-exported above for back-compat.
 
 @dataclass
 class ObservationsCfg:
@@ -114,12 +102,11 @@ class CommandsCfg:
 class ActionCfg:
     """Action offset / scale.
 
-    Canonical source: ``RobotSpec`` (populated from ``g1_spec.SPEC``). Per Q2 this
-    container carries the current default values for inspectability/serialization;
-    the live runtime still reads ``RobotSpec.action_scale`` /
-    ``RobotSpec.default_joint_pos``. Toggle threading is deferred to avoid touching
-    the robot spec. Empty when constructed directly; :func:`make_default_env_cfg`
-    populates it from ``g1_spec.SPEC``.
+    Canonical source: ``RobotSpec``. Per Q2 this container carries the current
+    default values for inspectability/serialization; the live runtime still reads
+    ``RobotSpec.action_scale`` / ``RobotSpec.default_joint_pos``. Toggle threading
+    is deferred to avoid touching the robot spec. Empty when constructed directly;
+    :func:`make_default_env_cfg` populates it from a supplied ``RobotSpec``.
     """
 
     action_scale: dict[str, float] = field(default_factory=dict)
@@ -130,7 +117,7 @@ class ActionCfg:
 class SceneCfg:
     """Serializable scene knobs.
 
-    Defaults equal ``tracking_env_cfg.make_scene_cfg``'s literals
+    Defaults equal ``term_set.make_scene_cfg``'s literals
     (``env_spacing=0.0``, terrain ``plane``) and ``AlgorithmPreset.num_envs``
     (4096). The mjlab ``SceneCfg`` object is still built by ``make_scene_cfg``
     from a ``RobotSpec``; these are the inspectable/overridable knobs.
@@ -143,7 +130,7 @@ class SceneCfg:
 
 @dataclass
 class TrackingEnvCfg:
-    """Top-level G1 tracking env config: one component per env concern."""
+    """Top-level tracking env config: one component per env concern."""
 
     rewards: RewardCfg = field(default_factory=RewardCfg)
     terminations: TerminationsCfg = field(default_factory=TerminationsCfg)
@@ -154,14 +141,14 @@ class TrackingEnvCfg:
     scene: SceneCfg = field(default_factory=SceneCfg)
 
 
-def make_default_env_cfg() -> TrackingEnvCfg:
+def make_default_env_cfg(spec=None) -> TrackingEnvCfg:
     """Return a :class:`TrackingEnvCfg` whose every component equals current behavior.
 
-    Imports ``g1_spec`` lazily (only the action component needs the robot spec
-    constants), so this module can be imported without the G1 data dir resolved.
+    ``spec`` (a :class:`mimicore.robot.RobotSpec`) populates the ``action``
+    component (``action_scale`` / ``default_joint_pos``); when ``None`` the action
+    component is left empty. The g1 layer passes ``g1_spec()`` for bit-exact
+    defaults — this module itself has no G1 dependency.
     """
-    from tasks.tracking.config.robots.g1.assets.g1_spec import SPEC
-
     return TrackingEnvCfg(
         rewards=RewardCfg(),
         terminations=TerminationsCfg(),
@@ -169,8 +156,8 @@ def make_default_env_cfg() -> TrackingEnvCfg:
         events=EventsCfg(),
         commands=CommandsCfg(),
         action=ActionCfg(
-            action_scale=dict(SPEC.action_scale),
-            default_joint_pos=dict(SPEC.default_joint_pos),
+            action_scale=dict(spec.action_scale) if spec is not None else {},
+            default_joint_pos=dict(spec.default_joint_pos) if spec is not None else {},
         ),
         scene=SceneCfg(),
     )

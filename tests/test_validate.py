@@ -6,7 +6,7 @@ import pytest
 
 from mimic.config import validate
 from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.config.g1.env_cfg import (
+from tasks.tracking.config.env_cfg import (
     CommandsCfg,
     ObservationsCfg,
     SceneCfg,

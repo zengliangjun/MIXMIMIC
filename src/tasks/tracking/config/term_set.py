@@ -30,10 +30,20 @@ from tasks.tracking.mdp import rewards as R
 from tasks.tracking.mdp import terminations as T
 from tasks.tracking.mdp.rewards import RewardCfg, reward_weights
 
-# TerminationsCfg is imported lazily inside make_base_env_cfg (see below) to avoid a
-# circular import: this module is imported by rl.env *before* the g1 config package,
-# and the g1 package __init__ imports env_cfgs which imports this module — so a
-# top-level import of tasks.tracking.config.g1.env_cfg here would cycle.
+@dataclass
+class TerminationsCfg:
+    """Termination thresholds.
+
+    Defaults equal the instantTrack ``mdp.RewardCfg`` thresholds (0.25 / 0.8).
+    Phase 7 (T5) extracted these off ``RewardCfg`` so termination config is a
+    separate component; both reward paths read ``TerminationsCfg`` exclusively.
+    """
+
+    term_height: float = 0.25
+    """Pelvis height below which the episode terminates (m)."""
+    term_tilt: float = 0.8
+    """Cosine of the max allowed tilt; below this the episode terminates."""
+
 
 DECIMATION = 4  # 4 physics substeps of 5 ms per 50 Hz control step
 PHYSICS_DT = CONTROL_DT / DECIMATION
@@ -94,7 +104,6 @@ def make_base_env_cfg(kin, default_q, cfg: RewardCfg | None = None,
     """
     cfg = cfg if cfg is not None else RewardCfg()
     if tcfg is None:
-        from tasks.tracking.config.g1.env_cfg import TerminationsCfg
         tcfg = TerminationsCfg()
     # Reward terms: the keys/values reproduce MDP.reward(..., terms=True) exactly.
     # ``track`` already carries CONTROL_DT; ``action_rate`` / ``joint_limit`` are raw

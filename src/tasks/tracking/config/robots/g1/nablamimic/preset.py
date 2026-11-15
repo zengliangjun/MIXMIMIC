@@ -15,12 +15,13 @@ with the defaults and are not re-declared).
 from __future__ import annotations
 
 from mimic.config import AlgorithmPreset
-from tasks.tracking.config.g1.env_cfg import make_default_env_cfg
+from tasks.tracking.config.env_cfg import make_default_env_cfg
+from tasks.tracking.config.g1.spec import g1_spec
 
 
 def make_preset() -> AlgorithmPreset:
     """Return a fresh NablaMimic preset."""
-    env = make_default_env_cfg()
+    env = make_default_env_cfg(spec=g1_spec())
     return AlgorithmPreset(
         # --- selection ---
         gradient="perrow_clip_target",

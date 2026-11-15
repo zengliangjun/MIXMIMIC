@@ -13,12 +13,13 @@ Only fields that differ from the SuperMimic component defaults are listed.
 from __future__ import annotations
 
 from mimic.config import AlgorithmPreset
-from tasks.tracking.config.g1.env_cfg import make_default_env_cfg
+from tasks.tracking.config.env_cfg import make_default_env_cfg
+from tasks.tracking.config.g1.spec import g1_spec
 
 
 def make_preset() -> AlgorithmPreset:
     """Return a fresh shac preset."""
-    env = make_default_env_cfg()
+    env = make_default_env_cfg(spec=g1_spec())
     return AlgorithmPreset(
         # --- rollout ---
         horizon=64,

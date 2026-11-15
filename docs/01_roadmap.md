@@ -30,7 +30,7 @@ Phase 6  instantTrack/blinkmimic deferred flag 忠实落地      ← 已落地 �
 ### 产出
 1. `src/mimicore/`：`motion.py / buffer.py / kinematics.py / rotations.py / state.py / mdp_eval.py / registry.py`
 2. `src/tasks/tracking/mdp/{observations,rewards,terminations,events}.py`：双态 term 函数
-3. `src/tasks/tracking/tracking_env_cfg.py`：base env cfg（term dict 组合）
+3. `src/tasks/tracking/config/term_set.py`：base env cfg（term dict 组合；Phase 0 原名 `tracking_env_cfg.py`，Phase 5 解耦后迁入 `config/`）
 4. 一个薄 `runner`（eager），能跑通「采集 → WM 拟合 → 想象 BPTT → critic」最小闭环
 5. 单元测试：term 双态一致性（sim 调用 vs imagine 调用逐位相同）
 
@@ -72,7 +72,7 @@ Phase 6  instantTrack/blinkmimic deferred flag 忠实落地      ← 已落地 �
 6. `src/mimic/train.py`：CLI 入口 `--task --preset --robot --backend --layout`
 
 ### 关键改造点
-- **`apply_term_overrides`**：对 env_cfg 的 term dict 做外科修改；遇到不存在的 key 抛 `KeyError`（不静默跳过，落实 G6）。✅ 1a 已落地（`tasks/tracking/config/g1/term_overrides.py`），同时改 `terms.cfg` 与 `mdp.cfg` 守住双态一致。
+- **`apply_term_overrides`**：对 env_cfg 的 term dict 做外科修改；遇到不存在的 key 抛 `KeyError`（不静默跳过，落实 G6）。✅ 1a 已落地（`tasks/tracking/config/term_overrides.py`，Phase 5 从 `config/g1/` 上浮到根），同时改 `terms.cfg` 与 `mdp.cfg` 守住双态一致。
 - **preset 翻译**：把 bash flag 串逐字段映射成 `AlgorithmPreset`。映射表见 `03_migration_mapping.md`。✅ 1a 已加 `instanttrack` / `blinkmimic`（eager 子集，未移植 flag 在 `DEFERRED_FLAGS` 标注 non-faithful）；`xmimic` / `nablamimic` / `shac` 留待 1b。**Phase 2** 已把已移植系统（muon / mirror / cuda_graph+硬依赖 / ckpt_*）写入 `instanttrack`/`blinkmimic` 默认值，preset 对已移植部分忠实于源 `presets.sh`（`tests/test_presets.py` 断言 §4.7 表）。
 - **play 模式**：评估 cfg 关 noise/DR/push、episode_length→∞，与训练 cfg 分离（mjlab 原生模式）。✅ 1a 已接 `AlgorithmPreset.play` → `TrackingSim(eval_mode=...)` 与 `--play` CLI；完整 `--ckpt` 评估管线留待 1b。
 

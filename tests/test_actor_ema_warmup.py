@@ -16,7 +16,7 @@ from __future__ import annotations
 import torch
 
 from mimic.assemble import build_runner
-from tasks.tracking.rl.runner import EagerRunner as Runner
+from tasks.tracking.rl.runners.eager import EagerRunner as Runner
 
 DEV = "cpu"
 TINY = dict(

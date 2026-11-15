@@ -23,7 +23,7 @@ def test_l1_modules_present():
 
 def test_key_symbols_reachable():
     import mimicore  # noqa: F401
-    import tasks.tracking.rl.runner  # noqa: F401  (triggers EagerRunner registration)
+    import tasks.tracking.rl.runners  # noqa: F401  (triggers EagerRunner registration)
     from mimicore.buffer import ReplayBuffer
     from mimicore.mdp_eval import aggregate_reward, eval_terms
     from mimicore.motion import BIN_FRAMES, CONTROL_DT, ReferenceMotion
@@ -45,8 +45,8 @@ def test_l2_l4_surfaces_reachable():
     from tasks.tracking.rl.env import TrackingSim
     from tasks.tracking.rl.nets import Critic, Policy, WorldModel
     from tasks.tracking.rl.objective import actor_objective
-    from tasks.tracking.rl.runner import EagerRunner
-    from tasks.tracking.tracking_env_cfg import DECIMATION, PHYSICS_DT, TermSet, make_base_env_cfg, make_scene_cfg, make_sim
+    from tasks.tracking.rl.runners.eager import EagerRunner
+    from tasks.tracking.config.term_set import DECIMATION, PHYSICS_DT, TermSet, make_base_env_cfg, make_scene_cfg, make_sim
     assert R.MAX_STEP_REWARD == 0.1
     assert DECIMATION == 4
     assert "supermimic" in list_presets()  # migrated to the config registry (Phase 8)

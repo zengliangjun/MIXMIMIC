@@ -3,7 +3,7 @@
 The environment is a thin batched wrapper: it applies the joint setpoint, steps MuJoCo-Warp, and labels
 the transition with the analytic reward/termination/observation of :mod:`tasks.tracking.mdp`, dispatched
 by :func:`mimicore.mdp_eval.eval_terms` from the term set held in ``self.terms`` (Layer-1
-``tracking_env_cfg``). Because the same pure term functions also label imagined rollouts, the simulator
+``term_set``). Because the same pure term functions also label imagined rollouts, the simulator
 and the world model are numerically isomorphic — the dual-state contract (``docs/02_module_spec.md`` §4).
 Episodes reset to reference-motion states drawn by return-based bin sampling (SuperMimic Appendix D.1).
 
@@ -32,7 +32,7 @@ from mimicore.state import flatten_state
 from tasks.tracking.mdp import observations as O
 from tasks.tracking.mdp.events import bin_ema, bin_ema_w
 from tasks.tracking.mdp.rewards import MAX_STEP_REWARD
-from tasks.tracking.tracking_env_cfg import (
+from tasks.tracking.config.term_set import (
     DECIMATION,
     PHYSICS_DT,
     TermSet,
@@ -78,7 +78,7 @@ def _sim_reset(self, env_ids=None) -> None:  # mjlab Simulation.reset without ho
 
 EntityData.clear_state, Simulation.reset = _clear_state, _sim_reset
 
-# DECIMATION / PHYSICS_DT / make_scene_cfg / make_sim live in tracking_env_cfg;
+# DECIMATION / PHYSICS_DT / make_scene_cfg / make_sim live in term_set;
 # bin_ema / bin_ema_w live in tasks.tracking.mdp.events (single source of truth).
 
 
