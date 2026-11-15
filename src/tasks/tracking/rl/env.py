@@ -36,7 +36,7 @@ from tasks.tracking.config.term_set import (
     DECIMATION,
     PHYSICS_DT,
     TermSet,
-    make_base_env_cfg,
+    make_term_set,
     make_scene_cfg,
 )
 
@@ -105,7 +105,7 @@ class TrackingSim:
         self.motion, self.mdp, self.gamma = motion, mdp, gamma
         # Dual-state term set: reward/termination/observation are labelled by
         # eval_terms(self.terms...) instead of self.mdp.* (the dual-state contract).
-        self.terms = terms if terms is not None else make_base_env_cfg(mdp.kin, mdp.default_q, mdp.cfg)
+        self.terms = terms if terms is not None else make_term_set(mdp.kin, mdp.default_q, mdp.cfg)
         self.eval_mode = eval_mode
         self.randomize = (not eval_mode) if randomize is None else randomize
         self.max_episode_steps = max_episode_steps if not eval_mode else 10**9

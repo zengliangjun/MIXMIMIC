@@ -1,6 +1,6 @@
 """Layer-1 tracking env config: the dual-state term set + mjlab scene/sim builders.
 
-``make_base_env_cfg`` wires the pure term functions in :mod:`tasks.tracking.mdp`
+``make_term_set`` wires the pure term functions in :mod:`tasks.tracking.mdp`
 into mjlab ``ManagerTermBaseCfg`` objects (which expose ``.func`` / ``.params``),
 so :func:`mimicore.mdp_eval.eval_terms` dispatches them uniformly. The resulting
 :class:`TermSet` is held by :class:`tasks.tracking.rl.env.TrackingSim` and by the
@@ -93,8 +93,8 @@ def make_sim(robot: RobotSpec) -> SimulationCfg:
     )
 
 
-def make_base_env_cfg(kin, default_q, cfg: RewardCfg | None = None,
-                      tcfg: TerminationsCfg | None = None) -> TermSet:
+def make_term_set(kin, default_q, cfg: RewardCfg | None = None,
+                  tcfg: TerminationsCfg | None = None) -> TermSet:
     """Build the full reward / observation / termination term set for tracking.
 
     ``kin`` (a :class:`mimicore.kinematics.Kinematics`) and ``default_q`` are the

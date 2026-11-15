@@ -43,7 +43,7 @@ MIXMIMIC/
 │   │       │   ├── perrow_clip_target.py  # clip+RMS target 核心数学，jax bit-exact（Phase 3 ✅）
 │   │       │   └── ppo.py         # deferred：PPO 收编（独立评估范围）
 │   │       ├── config/               # Phase 5 起：机器人无关层上浮到根，g1/ 仅保留 G1 绑定
-│   │       │   ├── term_set.py      # Layer-1：term 全集 + make_base_env_cfg/make_scene_cfg/make_sim + TerminationsCfg
+│   │       │   ├── term_set.py      # Layer-1：term 全集 + make_term_set/make_scene_cfg/make_sim + TerminationsCfg
 │   │       │   ├── env_cfg.py       # Layer-3：TrackingEnvCfg 组件配置（rewards/terminations/observations/events/commands/action/scene）+ 序列化
 │   │       │   ├── motion_cfg.py    # Layer-3：MotionCfg（数据路径/src_fps/K/hist/bin）
 │   │       │   ├── term_overrides.py# deprecated（Phase 7）：term_overrides dict → env_cfg.rewards/terminations 的兼容别名
@@ -328,7 +328,7 @@ class IterationRunner(Protocol):
 ### 6.1 四层 cfg（无单一巨型文件）
 
 ```
-Layer 1  config/term_set.py::make_base_env_cfg(kin, default_q, ...)
+Layer 1  config/term_set.py::make_term_set(kin, default_q, ...)
          term 全集 + 默认权重（reward/contact 默认 weight=0 等）；TerminationsCfg / make_scene_cfg / make_sim
 Layer 2  config/runtime.py::build_runtime(spec, device, ...)
          机器人无关运行时装配（spec/kin/motion/mdp/sim_cfg/terms）；config/g1/spec.py::build_g1_runtime 注入 g1_spec

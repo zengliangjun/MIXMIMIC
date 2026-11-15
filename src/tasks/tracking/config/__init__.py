@@ -3,7 +3,7 @@
 Generic (robot-agnostic) modules live directly here:
 
 * :mod:`tasks.tracking.config.term_set` — Layer-1: dual-state :class:`TermSet`,
-  :func:`make_base_env_cfg`, :func:`make_scene_cfg`, :func:`make_sim` (also owns
+  :func:`make_term_set`, :func:`make_scene_cfg`, :func:`make_sim` (also owns
   :class:`TerminationsCfg`, so Layer-1 needs no upward import).
 * :mod:`tasks.tracking.config.runtime` — Layer-2: :func:`build_runtime` assembles a
   spec/kin/motion/layout/mdp/sim_cfg/terms runtime from any

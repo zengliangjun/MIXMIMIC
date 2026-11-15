@@ -46,7 +46,7 @@ def test_l2_l4_surfaces_reachable():
     from tasks.tracking.rl.nets import Critic, Policy, WorldModel
     from tasks.tracking.rl.objective import actor_objective
     from tasks.tracking.rl.runners.eager import EagerRunner
-    from tasks.tracking.config.term_set import DECIMATION, PHYSICS_DT, TermSet, make_base_env_cfg, make_scene_cfg, make_sim
+    from tasks.tracking.config.term_set import DECIMATION, PHYSICS_DT, TermSet, make_term_set, make_scene_cfg, make_sim
     assert R.MAX_STEP_REWARD == 0.1
     assert DECIMATION == 4
     assert "supermimic" in list_presets()  # migrated to the config registry (Phase 8)

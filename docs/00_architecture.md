@@ -191,7 +191,7 @@ MIXMIMIC/
 │   │       │   ├── direct_bptt.py
 │   │       │   └── perrow_clip_target.py
 │   │       ├── config/                # robot 无关的 Layer-1/2/3 配置
-│   │       │   ├── term_set.py        # Layer-1：TermSet + make_base_env_cfg + scene/sim 构建（TerminationsCfg 归于此，消循环导入）
+│   │       │   ├── term_set.py        # Layer-1：TermSet + make_term_set + scene/sim 构建（TerminationsCfg 归于此，消循环导入）
 │   │       │   ├── env_cfg.py         # Layer-3：TrackingEnvCfg 组件配置 + 序列化
 │   │       │   ├── motion_cfg.py      # Layer-3：参考数据：路径/重采样/K 帧
 │   │       │   ├── term_overrides.py  # deprecated 兼容别名
@@ -228,7 +228,7 @@ MIXMIMIC/
 借鉴 mjlab `config/g1/env_cfgs.py` 的继承覆盖模式，配置分层组织。Phase 5 起机器人无关层已上浮到 `tasks/tracking/config/` 根，`config/g1/` 仅保留 G1 绑定：
 
 ```
-Layer 1  config/term_set.py  → make_base_env_cfg(kin, default_q, ...)
+Layer 1  config/term_set.py  → make_term_set(kin, default_q, ...)
          只定义「哪些 term 存在 + 默认权重」，不含机器人/数据/算法细节
          （对应 mjlab 的 make_tracking_env_cfg）；TerminationsCfg / make_scene_cfg / make_sim 也在这一层
 
@@ -302,7 +302,7 @@ RUNNERS   = {"eager": EagerRunner, "cuda_graph": CudaGraphRunner,
 
 ```python
 # config/term_set.py —— base，定义 term 全集（带默认权重/默认关闭）
-def make_base_env_cfg() -> ManagerBasedRlEnvCfg:
+def make_term_set() -> ManagerBasedRlEnvCfg:
     observations = {"policy": ObservationGroupCfg(terms={
         "joint_pos":    ObsTermCfg(func=obs.joint_pos,    noise=Unoise(-0.01,0.01)),
         "joint_vel":    ObsTermCfg(func=obs.joint_vel,    noise=Unoise(-0.5,0.5)),

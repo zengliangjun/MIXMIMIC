@@ -3,7 +3,7 @@
 Given a :class:`mimicore.robot.RobotSpec`, assembles the runtime objects
 (kinematics / motion / layout / mdp / sim_cfg / terms) needed to construct a
 :class:`tasks.tracking.rl.env.TrackingSim`. It inherits the Layer-1 term set
-(:func:`tasks.tracking.config.term_set.make_base_env_cfg`); a robot-specific layer
+(:func:`tasks.tracking.config.term_set.make_term_set`); a robot-specific layer
 (e.g. :func:`tasks.tracking.config.g1.spec.build_g1_runtime`) supplies the spec.
 
 Phase 5 (A1) note: the stateful simulator-side classes (``DomainRandomizer`` →
@@ -26,7 +26,7 @@ from mimicore.kinematics import Kinematics
 from mimicore.motion import ReferenceMotion
 from mimicore.robot import RobotSpec
 from mimicore.dr import XiLayout
-from tasks.tracking.config.term_set import TermSet, make_base_env_cfg, make_sim
+from tasks.tracking.config.term_set import TermSet, make_term_set, make_sim
 
 
 def build_runtime(spec: RobotSpec, device: str, default_q=None,
@@ -90,5 +90,5 @@ def build_runtime(spec: RobotSpec, device: str, default_q=None,
     mdp = MDP(kin, motion, default_q, layout.dim, spec.sensing, cfg=reward_cfg, tcfg=term_cfg)
     mdp.obs_cfg = obs_cfg
     sim_cfg = make_sim(spec)
-    terms: TermSet = make_base_env_cfg(kin, default_q, cfg=reward_cfg, tcfg=term_cfg)
+    terms: TermSet = make_term_set(kin, default_q, cfg=reward_cfg, tcfg=term_cfg)
     return spec, kin, motion, layout, mdp, sim_cfg, terms
