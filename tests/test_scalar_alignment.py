@@ -61,7 +61,7 @@ import torch.nn as nn  # noqa: E402
 
 import mimicore.mdp_eval  # noqa: F401,E402  (确保 dual-state glue 可导入)
 from mimic.assemble import build_runner  # noqa: E402
-from tasks.tracking.mdp import rewards as R  # noqa: E402
+from mimicenv.mdp import rewards as R  # noqa: E402
 
 TOL_FP32 = 2e-5  # docs/02_module_spec.md §7.1
 

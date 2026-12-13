@@ -32,8 +32,8 @@ from mimic.assemble import build_runner
 from mimic.config import validate
 from mimicore.registry import GRADIENTS, get_gradient
 from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.gradients import ppo as ppo_mod
-from tasks.tracking.gradients.ppo import (
+from mimic.rl.gradients import ppo as ppo_mod
+from mimic.rl.gradients.ppo import (
     PPO,
     clipped_surrogate,
     entropy,

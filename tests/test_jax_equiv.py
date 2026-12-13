@@ -1,6 +1,6 @@
 """Phase 1b-3 (AC-8 / G5): jax ported components vs torch-eager, identical inputs.
 
-The jax backend's math lives in ``tasks.tracking.rl.jax_components`` — a verbatim port
+The jax backend's math lives in ``mimic.rl.jax_components`` — a verbatim port
 of xmimic's ``rot.py`` / ``nets.py`` / ``fast_nets.py`` with the bf16 casts forced to
 fp32 (``BF16 = jnp.float32``) so the math is directly torch-comparable. This file
 compares each component group against MIXMIMIC's torch-eager equivalents with the *same*
@@ -43,7 +43,7 @@ pytestmark = pytest.mark.skipif(
 import jax
 import jax.numpy as jnp
 
-from tasks.tracking.rl import jax_components as jc
+from mimic.rl import jax_components as jc
 from mimicore import rotations as trots
 from mimicore.running_norm import RunningNorm
 

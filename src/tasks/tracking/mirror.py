@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import torch
 
-from mimicore.robot import RobotSpec
+from mimicenv.robot import RobotSpec
 
 _FLIP_TYPES = ("roll", "yaw")
 

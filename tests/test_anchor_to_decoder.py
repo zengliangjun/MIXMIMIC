@@ -22,10 +22,10 @@ import torch
 
 from mimic.assemble import build_runner
 from mimic.config import cfg_to_dict, validate
+from mimicenv.mdp import observations as O
 from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.mdp import observations as O
-from tasks.tracking.rl.checkpoint import assert_resume_compatible, structural_signature
-from tasks.tracking.rl.nets import Policy, run_mlp
+from mimic.rl.checkpoint import assert_resume_compatible, structural_signature
+from mimic.rl.nets import Policy, run_mlp
 
 DEV = "cpu"
 _TINY = dict(

@@ -13,9 +13,9 @@ import dataclasses
 import pytest
 import torch
 
+from mimicenv.config.env_cfg import TrackingEnvCfg, make_default_env_cfg
+from mimicenv.mdp.rewards import RewardCfg
 from tasks.tracking.config.g1 import build_g1_runtime
-from tasks.tracking.config.env_cfg import TrackingEnvCfg, make_default_env_cfg
-from tasks.tracking.mdp.rewards import RewardCfg
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 

@@ -12,7 +12,7 @@ It is composed of typed sub-configs (see :mod:`mimic.config_components`) grouped
 by concern — ``selection`` / ``rollout`` / ``update_loop`` / ``optimizer`` /
 ``lr_schedule`` / ``action_target`` / ``critic`` / ``network`` / ``env_reward`` /
 ``systems`` / ``eprobe`` / ``perf_sched`` / ``logging`` / ``checkpoint`` / ``eval``
-— plus the top-level keepers ``env_cfg`` (nested :class:`TrackingEnvCfg`) and the
+— plus the top-level keepers ``env_cfg`` (structural :class:`mimic.env_config.EnvConfig`) and the
 deprecated ``term_overrides`` alias.
 
 The flat attribute surface is preserved as a backward-compatible projection so the
@@ -62,6 +62,7 @@ from .config_components import (
     UpdateLoopCfg,
     flat_tuple_field_names,
 )
+from .env_config import EnvConfig, decode_env_config, encode_env_config
 
 # When True, flat attribute reads/writes emit a DeprecationWarning naming the
 # owning component. Off by default: the runner still reads flat extensively, and
@@ -151,7 +152,7 @@ class AlgorithmPreset:
     term_overrides: dict = field(default_factory=dict)
     # None -> runtime falls back to make_default_env_cfg() (pre-Phase-7 behavior
     # byte-for-byte). Serialized into checkpoints / args.json (spec G1).
-    env_cfg: "TrackingEnvCfg | None" = None
+    env_cfg: EnvConfig | None = None
 
     # ------------------------------------------------------------------ init
     def __init__(self, **kwargs):
@@ -232,7 +233,7 @@ class AlgorithmPreset:
         Dual-source convergence (Phase 8, AC-9): ``hist`` is consumed at runtime
         from ``env_cfg.observations.hist`` (the runner reads ``mdp.obs_cfg.hist``);
         the flat ``hist`` field is only a legacy fallback honored when
-        ``env_cfg`` is ``None`` (see ``build_g1_runtime``). Migrated algos
+        ``env_cfg`` is ``None`` (see the task-owned env runtime). Migrated algos
         (``supermimic`` / ``instanttrack`` / ``blinkmimic``) always carry a
         populated ``env_cfg``, so a flat ``--hist`` override would otherwise be
         silently dropped. When ``hist`` is overridden and ``env_cfg`` is present
@@ -302,8 +303,7 @@ def cfg_to_dict(cfg: AlgorithmPreset) -> dict:
             d[f.name] = _jsonable(getattr(comp, f.name))
     d["term_overrides"] = _jsonable(cfg.term_overrides)
     if cfg.env_cfg is not None:
-        from tasks.tracking.config.env_cfg import env_cfg_to_dict
-        d["env_cfg"] = env_cfg_to_dict(cfg.env_cfg)
+        d["env_cfg"] = encode_env_config(cfg.env_cfg)
     else:
         d["env_cfg"] = None
     return d
@@ -336,8 +336,7 @@ def cfg_from_dict(d: dict) -> AlgorithmPreset:
     cfg = AlgorithmPreset(**flat, **nested)
     raw = d.get("env_cfg", None)
     if raw is not None:
-        from tasks.tracking.config.env_cfg import env_cfg_from_dict as _env_from
-        cfg = dataclasses.replace(cfg, env_cfg=_env_from(raw))
+        cfg = dataclasses.replace(cfg, env_cfg=decode_env_config(raw))
     return cfg
 
 
@@ -347,11 +346,10 @@ def validate(cfg: AlgorithmPreset) -> None:
     Spec G6: unported systems (Phase 1b+) must raise at startup with a clear hint
     rather than silently running a non-faithful config.
     """
-    # dynamics: consult the populated registry. Importing the package triggers
-    # @register_dynamics; validate() is called both by assemble.py and directly
-    # by tests, so populate here rather than relying on an external import (G6 / F5.2).
-    import tasks.tracking.dynamics  # noqa: F401
-    import tasks.tracking.gradients  # noqa: F401
+    # Concrete task plugins populate dynamics / gradient / runner registries;
+    # the generic framework resolves the plugin without importing a task itself.
+    from mimic.plugins import get_task
+    get_task(cfg.selection.task, cfg.selection.robot).register_components()
     from mimicore import registry as _reg
     if cfg.selection.dynamics == "exact_sim":
         raise NotImplementedError(

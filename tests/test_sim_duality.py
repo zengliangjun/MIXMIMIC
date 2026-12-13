@@ -19,9 +19,9 @@ multiplies the whole sum by CONTROL_DT (algebraically equal, fp32 order differs)
 
 import torch
 
-import tasks.tracking.rl.env as new_env
+import mimicenv.env as new_env
+from mimicenv.mdp import rewards as R
 from tasks.tracking.config.g1 import build_g1_runtime
-from tasks.tracking.mdp import rewards as R
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 

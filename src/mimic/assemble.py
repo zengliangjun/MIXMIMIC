@@ -1,9 +1,4 @@
-"""Assemble a training runner from a preset name + backend + CLI overrides.
-
-Resolves the preset (Layer 4), applies command-line overrides, validates, picks the
-device, and instantiates the registered runner. Only ``tracking`` / ``g1`` is wired in
-Phase 0; other tasks/robots raise a clear error.
-"""
+"""Compose a training runner through a registered task/robot plugin."""
 
 from __future__ import annotations
 
@@ -13,6 +8,7 @@ import sys
 import torch
 
 from mimic.config import AlgorithmPreset, validate
+from mimic.plugins import get_task
 
 # debuggers that inject themselves into the running process; when present we
 # treat the run as a debug session (see _disable_sim_cuda_graph_if_debugging)
@@ -55,23 +51,8 @@ def _disable_sim_cuda_graph_if_debugging(device: str) -> None:
 def build_runner(preset_name: str = "supermimic", robot: str = "g1", task: str = "tracking",
                  backend: str | None = None, device: str | None = None,
                  overrides: dict | None = None) -> object:
-    if task != "tracking":
-        raise NotImplementedError(f"task {task!r} not available in Phase 0 (only 'tracking')")
-    if robot != "g1":
-        raise NotImplementedError(f"robot {robot!r} not available in Phase 0 (only 'g1')")
-
-    # importing the runner package registers every backend in mimicore.registry.RUNNERS
-    # (eager / cuda_graph / jax_1gpu) via @register_runner side-effects.
-    import tasks.tracking.rl.runners  # noqa: F401
-    # importing the dynamics/gradient packages registers concrete impls in
-    # DYNAMICS / GRADIENTS — must happen before validate() + runner construction
-    # so registry-backed lookups see populated tables (spec F1.4 / F4).
-    import tasks.tracking.dynamics  # noqa: F401  -- registers "learned_wm" / "toy" (Phase 3)
-    import tasks.tracking.gradients  # noqa: F401  -- registers "direct_bptt" / "perrow_clip_target" (Phase 3)
-    from tasks.tracking.config.g1 import get_preset
-    from mimicore.registry import get_runner
-
-    cfg: AlgorithmPreset = get_preset(preset_name)
+    plugin = get_task(task, robot)
+    cfg: AlgorithmPreset = plugin.get_preset(preset_name)
     if backend is not None:
         cfg = cfg.with_overrides(backend=backend)
     if overrides:
@@ -84,6 +65,7 @@ def build_runner(preset_name: str = "supermimic", robot: str = "g1", task: str =
     # when a debugger is attached (no-op for normal runs). Must run before the
     # runner constructs the Simulation, which is where capture happens.
     _disable_sim_cuda_graph_if_debugging(device)
+    from mimicore.registry import get_runner
     runner_cls = get_runner(cfg.selection.backend)
     runner = runner_cls(cfg, device)
     runner.preset_name = preset_name   # audit metadata written into checkpoint args

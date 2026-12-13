@@ -12,12 +12,12 @@ import mujoco
 import numpy as np
 import torch
 
-from mimicore.robot import RobotSpec
+from mimicore.robot import RobotModel
 from mimicore.rotations import axis_angle_to_mat, mm3, mv3, quat_to_mat
 
 
 class Kinematics:
-    def __init__(self, robot: RobotSpec, device: str):
+    def __init__(self, robot: RobotModel, device: str):
         m = mujoco.MjModel.from_xml_path(robot.mjcf_path)
         self.device = device
         tracked = robot.tracked_bodies

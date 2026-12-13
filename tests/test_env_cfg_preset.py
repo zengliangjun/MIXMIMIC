@@ -11,13 +11,13 @@ import dataclasses
 import json
 
 from mimic.config import AlgorithmPreset, cfg_from_dict, cfg_to_dict, validate
-from mimicore.sensing import ImuCfg, JointVelFilterCfg, SensingCfg
-from tasks.tracking.config.env_cfg import (
+from mimicenv.config.env_cfg import (
     ObservationsCfg,
     TrackingEnvCfg,
     make_default_env_cfg,
 )
-from tasks.tracking.mdp.rewards import RewardCfg
+from mimicenv.mdp.rewards import RewardCfg
+from mimicenv.sensing import ImuCfg, JointVelFilterCfg, SensingCfg
 
 
 def _rich_env_cfg() -> TrackingEnvCfg:

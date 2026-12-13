@@ -1,7 +1,7 @@
 """Dual-state term glue: dispatch analytic reward/termination/observation terms.
 
-Both the simulator (:class:`tasks.tracking.rl.env.TrackingSim.step`) and imagined
-rollouts (after ``wm.step``) call :func:`eval_terms` with the *same* term
+Both the simulator and imagined rollouts (after ``wm.step``) call
+:func:`eval_terms` with the *same* term
 definitions. Because each term is a pure function of ``(S, motion, f, a, a_prev,
 xi)``, the two call sites are numerically isomorphic — this is the dual-state
 contract (``docs/02_module_spec.md`` §4). It is also why one evaluator serves

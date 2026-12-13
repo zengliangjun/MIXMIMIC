@@ -13,11 +13,11 @@ baseline holds policy updates for the first 500 iters).
 from __future__ import annotations
 
 import argparse
+import os
+import os.path as osp
 import sys
 from pathlib import Path
 
-import os
-import os.path as osp
 ROOT_DIR = osp.abspath(osp.join(osp.dirname(__file__), "../.."))
 SOURCE_DIR = osp.abspath(osp.join(ROOT_DIR, "src"))
 os.chdir(ROOT_DIR)
@@ -77,11 +77,12 @@ def main(argv: list[str] | None = None) -> int:
     _bootstrap_paths()
     args = _build_argparser().parse_args(argv)
     if args.list_presets:
-        from tasks.tracking.config.g1 import DEFERRED_FLAGS, get_preset, list_presets
+        from mimic.plugins import get_task
+        plugin = get_task(args.task, args.robot)
         print("available presets:")
-        for name in list_presets():
-            cfg = get_preset(name)
-            deferred = DEFERRED_FLAGS.get(name, [])
+        for name in plugin.list_presets():
+            cfg = plugin.get_preset(name)
+            deferred = plugin.deferred_flags(name)
             tag = "  (<100% faithful: deferred flags)" if deferred else ""
             print(f"  {name:14s} backend={cfg.selection.backend:10s}{tag}")
             if deferred:

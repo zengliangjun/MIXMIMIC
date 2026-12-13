@@ -8,8 +8,8 @@ from __future__ import annotations
 import pytest
 
 from mimic.assemble import build_runner
-from tasks.tracking.gradients.direct_bptt import DirectBPTT
-from tasks.tracking.gradients.perrow_clip_target import PerRowClipThenTarget
+from mimic.rl.gradients.direct_bptt import DirectBPTT
+from mimic.rl.gradients.perrow_clip_target import PerRowClipThenTarget
 
 _TINY = dict(
     num_envs=4, iterations=1, wm_only_iters=0, log_every=1,

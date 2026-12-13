@@ -18,7 +18,7 @@ import torch
 import torch.nn as nn
 
 from mimicore.optim import MuonAdam
-from tasks.tracking.rl.nets import Policy
+from mimic.rl.nets import Policy
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 

@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from mimicore.kinematics import Kinematics
-from mimicore.robot import MotionArrays, RobotSpec
+from mimicore.robot import MotionArrays, RobotModel
 from mimicore.rotations import mat_to_6d, mm3, mv3, quat_slerp, quat_to_mat, so3_log, yaw_mat
 
 CONTROL_DT = 0.02
@@ -101,7 +101,7 @@ class ReferenceMotion:
             self.frame_bin[s:e] = b
 
     @staticmethod
-    def from_dir(path: str, robot: RobotSpec, kin: Kinematics, device: str) -> ReferenceMotion:
+    def from_dir(path: str, robot: RobotModel, kin: Kinematics, device: str) -> ReferenceMotion:
         files = sorted(glob.glob(os.path.join(path, robot.motion_glob)))
         return ReferenceMotion(files, kin, device, robot.load_motion)
 

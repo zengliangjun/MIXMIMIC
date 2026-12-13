@@ -15,8 +15,8 @@ import pytest
 
 from mimic.assemble import build_runner
 from mimic.config import AlgorithmPreset
-from tasks.tracking.rl.checkpoint import build_ckpt, load_into_runner
-from tasks.tracking.rl.runners.eager import EagerRunner
+from mimic.rl.checkpoint import build_ckpt, load_into_runner
+from mimic.rl.runners.eager import EagerRunner
 
 _TINY = dict(
     num_envs=4, iterations=1, wm_only_iters=0, log_every=1,

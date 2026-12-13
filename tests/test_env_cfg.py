@@ -9,8 +9,7 @@ import dataclasses
 
 import pytest
 
-from mimicore.sensing import ImuCfg, JointVelFilterCfg, SensingCfg
-from tasks.tracking.config.env_cfg import (
+from mimicenv.config.env_cfg import (
     ActionCfg,
     CommandsCfg,
     EventsCfg,
@@ -22,10 +21,11 @@ from tasks.tracking.config.env_cfg import (
     env_cfg_to_dict,
     make_default_env_cfg,
 )
-from tasks.tracking.config.motion_cfg import MotionCfg
+from mimicenv.config.motion_cfg import MotionCfg
+from mimicenv.mdp.rewards import RewardCfg
+from mimicenv.robots.g1.spec import SPEC
+from mimicenv.sensing import ImuCfg, JointVelFilterCfg, SensingCfg
 from tasks.tracking.config.g1.spec import g1_spec
-from tasks.tracking.config.robots.g1.assets.g1_spec import SPEC
-from tasks.tracking.mdp.rewards import RewardCfg
 
 
 # --- TR-1.1: every component default equals the current hardcoded value ---

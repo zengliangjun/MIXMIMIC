@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import torch
 
-from tasks.tracking.rl.objective import actor_objective
+from mimic.rl.objective import actor_objective
 
 # fp32 rounding tolerance: measured worst diff 2.98e-08, so 1e-6 is a safe 30x margin.
 _TOL = 1e-6

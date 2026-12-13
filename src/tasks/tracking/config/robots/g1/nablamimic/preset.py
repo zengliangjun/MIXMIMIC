@@ -15,7 +15,7 @@ with the defaults and are not re-declared).
 from __future__ import annotations
 
 from mimic.config import AlgorithmPreset
-from tasks.tracking.config.env_cfg import make_default_env_cfg
+from mimicenv.config.env_cfg import make_default_env_cfg
 from tasks.tracking.config.g1.spec import g1_spec
 
 

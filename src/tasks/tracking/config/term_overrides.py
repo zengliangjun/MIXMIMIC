@@ -10,7 +10,7 @@
 The tracking task labels transitions through **two** reward paths that must stay
 numerically identical (``tests/test_term_duality.py``):
 
-* the **sim path** — :class:`tasks.tracking.rl.env.TrackingSim` calls
+* the **sim path** — :class:`mimicenv.env.TrackingSim` calls
   :func:`mimicore.mdp_eval.eval_terms` over ``terms.rewards`` and aggregates with
   ``terms.reward_weights`` (which folds ``CONTROL_DT`` into the penalty weights);
 * the **imagined path** — :class:`tasks.tracking.rl.runners.eager.EagerRunner` calls
@@ -37,8 +37,8 @@ from __future__ import annotations
 
 import dataclasses
 
-from tasks.tracking.config.env_cfg import TerminationsCfg
-from tasks.tracking.mdp.rewards import RewardCfg, reward_weights
+from mimicenv.config.env_cfg import TerminationsCfg
+from mimicenv.mdp.rewards import RewardCfg, reward_weights
 
 # User-facing override key -> (target_attr, field_name). target is "cfg" (RewardCfg,
 # reward terms) or "tcfg" (TerminationsCfg, termination thresholds); both attributes

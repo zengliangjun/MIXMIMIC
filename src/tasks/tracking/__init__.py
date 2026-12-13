@@ -1,5 +1,5 @@
-"""Motion-tracking task.
+"""Motion-tracking task implementation and framework registration."""
 
-Dual-state term heads live in ``mdp/``; the simulator/runner layer (``rl/``) is
-added in Phase 0+. The reference dynamics backend is mjlab MuJoCo-Warp.
-"""
+from tasks.tracking.plugin import PLUGIN as _PLUGIN  # noqa: F401
+
+__all__: list[str] = []

@@ -10,9 +10,9 @@ from __future__ import annotations
 import pytest
 
 from mimic.assemble import build_runner
+from mimicenv.config.env_cfg import TrackingEnvCfg
+from mimicenv.mdp.rewards import RewardCfg
 from mimicore.motion import CONTROL_DT
-from tasks.tracking.config.env_cfg import TrackingEnvCfg
-from tasks.tracking.mdp.rewards import RewardCfg
 
 _TINY = dict(
     num_envs=4, iterations=1, wm_only_iters=0, log_every=1,

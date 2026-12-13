@@ -2,7 +2,7 @@
 
 The on-disk checkpoint layout is backend-agnostic: both ``EagerRunner`` and
 ``CUDAGraphRunner`` hold the same ``wm`` / ``pi`` / ``critic`` + ``opt_*``
-attributes and share ``tasks.tracking.rl.checkpoint``. A policy trained on one
+attributes and share ``mimic.rl.checkpoint``. A policy trained on one
 backend must therefore be *evaluable* on the other, while *resuming training*
 across backends stays rejected (``structural_signature`` includes ``cfg.backend``).
 
@@ -26,15 +26,15 @@ import math
 
 import pytest
 import torch
+from tests.equiv import assert_close
 
 from mimic.assemble import build_runner
+from mimicenv.mdp import rewards as R
 from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.mdp import rewards as R
-from tasks.tracking.rl.checkpoint import (
+from mimic.rl.checkpoint import (
     assert_resume_compatible,
     load_checkpoint,
 )
-from tests.equiv import assert_close
 
 _CUDA = torch.cuda.is_available()
 

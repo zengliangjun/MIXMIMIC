@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 import torch
 
-from tasks.tracking.gradients.perrow_clip_target import (
+from mimic.rl.gradients.perrow_clip_target import (
     action_target,
     clip_rows_to_median,
     row_clip_scale,

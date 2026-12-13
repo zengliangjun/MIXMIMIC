@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import torch
 
 from mimic.assemble import build_runner
-from tasks.tracking.rl.env import TrackingSim
+from mimicenv.env import TrackingSim
 
 _TINY = dict(
     num_envs=4, iterations=1, wm_only_iters=0, log_every=1,

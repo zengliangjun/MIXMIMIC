@@ -30,7 +30,7 @@ import torch
 from mimic.assemble import build_runner
 from mimic.config import validate
 from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.gradients.perrow_clip_target import (
+from mimic.rl.gradients.perrow_clip_target import (
     AT_BATCH,
     PerRowClipThenTarget,
     action_target,

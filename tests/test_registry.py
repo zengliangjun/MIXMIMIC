@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import pytest
 
-import tasks.tracking.dynamics  # noqa: F401  (populate DYNAMICS)
-import tasks.tracking.gradients  # noqa: F401  (populate GRADIENTS)
+import mimic.rl.dynamics  # noqa: F401  (populate DYNAMICS)
+import mimic.rl.gradients  # noqa: F401  (populate GRADIENTS)
 from mimicore import registry as reg
-from tasks.tracking.dynamics.learned_wm import LearnedWorldModelDynamics
-from tasks.tracking.dynamics.toy import ToyDynamics
-from tasks.tracking.gradients.direct_bptt import DirectBPTT
-from tasks.tracking.gradients.perrow_clip_target import PerRowClipThenTarget
+from mimic.rl.dynamics.learned_wm import LearnedWorldModelDynamics
+from mimic.rl.dynamics.toy import ToyDynamics
+from mimic.rl.gradients.direct_bptt import DirectBPTT
+from mimic.rl.gradients.perrow_clip_target import PerRowClipThenTarget
 
 
 def test_dynamics_registry_populated():

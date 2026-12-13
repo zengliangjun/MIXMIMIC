@@ -19,7 +19,7 @@ import torch
 from mimic.assemble import build_runner
 from mimic.config import validate
 from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.rl.checkpoint import (
+from mimic.rl.checkpoint import (
     build_ckpt,
     load_into_runner,
 )

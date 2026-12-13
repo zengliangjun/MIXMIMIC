@@ -5,14 +5,14 @@ from __future__ import annotations
 import pytest
 
 from mimic.config import validate
-from tasks.tracking.config.g1 import get_preset
-from tasks.tracking.config.env_cfg import (
+from mimicenv.config.env_cfg import (
     CommandsCfg,
     ObservationsCfg,
     SceneCfg,
     TerminationsCfg,
     TrackingEnvCfg,
 )
+from tasks.tracking.config.g1 import get_preset
 
 
 def _base():

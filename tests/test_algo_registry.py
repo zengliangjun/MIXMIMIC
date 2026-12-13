@@ -28,12 +28,12 @@ from pathlib import Path
 import pytest
 
 from mimic.config import AlgorithmPreset, cfg_to_dict
-from tasks.tracking.config.g1 import get_preset, list_presets
-from tasks.tracking.config.env_cfg import (
+from mimicenv.config.env_cfg import (
     CommandsCfg,
     TrackingEnvCfg,
     make_default_env_cfg,
 )
+from tasks.tracking.config.g1 import get_preset, list_presets
 from tasks.tracking.config.g1.spec import g1_spec
 from tasks.tracking.config.robots import registry
 

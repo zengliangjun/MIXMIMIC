@@ -5,10 +5,10 @@ Holds the per-algorithm preset packages (``supermimic`` / ``instanttrack`` /
 directly as an :class:`AlgorithmPreset` via a ``make_preset`` factory in
 ``<algo>/preset.py`` and registering it at import.
 
-The shared, robot-agnostic algorithm registry (``register_algo`` /
-``assemble_algo`` / ``list_algos``) lives one level up at
-:mod:`tasks.tracking.config.robots.registry`. The G1 RobotSpec source-of-truth
-lives in :mod:`tasks.tracking.config.robots.g1.assets.g1_spec`.
+The tracking discovery adapter lives one level up at
+:mod:`tasks.tracking.config.robots.registry`; the generic algorithm registry is
+:mod:`mimic.presets`. The G1 RobotSpec source of truth lives in
+:mod:`mimicenv.robots.g1.spec`.
 
 NOTE: this ``__init__`` does NOT import the algorithm subpackages at module load
 time — registration is triggered lazily inside ``assemble_algo`` (importing them

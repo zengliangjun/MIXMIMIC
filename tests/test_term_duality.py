@@ -11,19 +11,19 @@ from __future__ import annotations
 import dataclasses
 import types
 
-import torch
-
 import instanttrack.mdp as ref_mdp
+import torch
+from instanttrack.g1.g1_constants import SPEC as REF_SPEC
+
+import mimicenv.robot as new_robot
 import mimicore.kinematics as new_kin
 import mimicore.mdp_eval as meval
 import mimicore.motion as new_motion
-import mimicore.robot as new_robot
 import mimicore.rotations as rot
-from instanttrack.g1.g1_constants import SPEC as REF_SPEC
-from tasks.tracking.config.env_cfg import TerminationsCfg
-from tasks.tracking.mdp import observations as O
-from tasks.tracking.mdp import rewards as R
-from tasks.tracking.mdp import terminations as T
+from mimicenv.config.env_cfg import TerminationsCfg
+from mimicenv.mdp import observations as O
+from mimicenv.mdp import rewards as R
+from mimicenv.mdp import terminations as T
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -34,7 +34,7 @@ assert_close = lambda x, y: torch.testing.assert_close(x, y, rtol=0.0, atol=0.0)
 # individual term dict entry is still compared bit-exact above.
 assert_close_fp32 = lambda x, y: torch.testing.assert_close(x, y, rtol=2e-5, atol=2e-5)  # noqa: E731
 
-# A mimicore RobotSpec whose fields are byte-identical to the instantTrack G1 spec.
+# A mimicenv RobotSpec whose fields are byte-identical to the instantTrack G1 spec.
 NEW_SPEC = new_robot.RobotSpec(
     **{f.name: getattr(REF_SPEC, f.name) for f in dataclasses.fields(REF_SPEC)}
 )
@@ -171,8 +171,8 @@ def test_eval_terms_pure_isomorphism():
 def test_mdp_holder_equivalence_and_contact():
     """Phase 5 (A1): the migrated MDP holder reproduces instantTrack MDP bit-for-bit,
     including the opt-in contact reward branch (AC-3 / AC-5)."""
-    from tasks.tracking.mdp.mdp import MDP as NewMDP
-    from tasks.tracking.mdp.rewards import RewardCfg
+    from mimicenv.mdp.mdp import MDP as NewMDP
+    from mimicenv.mdp.rewards import RewardCfg
 
     kin = new_kin.Kinematics(NEW_SPEC, dev)
     motion = new_motion.ReferenceMotion.from_dir(NEW_SPEC.motion_dir, NEW_SPEC, kin, dev)

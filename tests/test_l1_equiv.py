@@ -114,13 +114,14 @@ import instanttrack.dr as ref_dr  # noqa: E402
 import instanttrack.kinematics as ref_kin  # noqa: E402
 import instanttrack.robot as ref_robot  # noqa: E402
 import instanttrack.sensing as ref_sensing  # noqa: E402
-import mimicore.dr as new_dr  # noqa: E402
-import mimicore.kinematics as new_kin  # noqa: E402
-import mimicore.robot as new_robot  # noqa: E402
-import mimicore.sensing as new_sensing  # noqa: E402
 from instanttrack.g1.g1_constants import SPEC as REF_SPEC  # noqa: E402
 
-# Build a mimicore RobotSpec whose fields are byte-identical to the instantTrack G1 spec.
+import mimicenv.dr as new_dr  # noqa: E402
+import mimicenv.robot as new_robot  # noqa: E402
+import mimicenv.sensing as new_sensing  # noqa: E402
+import mimicore.kinematics as new_kin  # noqa: E402
+
+# Build a mimicenv RobotSpec whose fields are byte-identical to the instantTrack G1 spec.
 # Both are frozen dataclasses with the same field set, so a plain field copy is exact.
 NEW_SPEC = new_robot.RobotSpec(
     **{f.name: getattr(REF_SPEC, f.name) for f in dataclasses.fields(REF_SPEC)}

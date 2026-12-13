@@ -11,8 +11,8 @@ import pytest
 import torch
 
 from mimic.assemble import build_runner
-from tasks.tracking.dynamics.learned_wm import LearnedWorldModelDynamics
-from tasks.tracking.dynamics.toy import ToyDynamics
+from mimic.rl.dynamics.learned_wm import LearnedWorldModelDynamics
+from mimic.rl.dynamics.toy import ToyDynamics
 
 # Mirrors tests/test_train_smoke.py::_TINY; iterations=2 so the closed loop
 # exercises collect → wm_update → imag policy_update twice.

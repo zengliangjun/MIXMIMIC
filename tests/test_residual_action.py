@@ -15,11 +15,11 @@ from __future__ import annotations
 import dataclasses
 
 import torch
-
-import mimicore.robot as new_robot
 from instanttrack.g1.g1_constants import SPEC as REF_SPEC
+
+import mimicenv.robot as new_robot
 from mimicore.motion import GOAL_Q_OFFSET
-from tasks.tracking.rl.nets import Policy, policy_ref_skip_cfg
+from mimic.rl.nets import Policy, policy_ref_skip_cfg
 
 NEW_SPEC = new_robot.RobotSpec(
     **{f.name: getattr(REF_SPEC, f.name) for f in dataclasses.fields(REF_SPEC)}

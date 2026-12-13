@@ -28,8 +28,8 @@ if str(_INSTANTTRACK_SRC) not in sys.path:
 # Populate the DYNAMICS / GRADIENTS registries for the whole test session the
 # way assemble.py does at runtime, so registry-backed validate() and direct
 # registry tests see the same populated tables a real run would (Phase 3).
-import tasks.tracking.dynamics  # noqa: F401,E402
-import tasks.tracking.gradients  # noqa: F401,E402
+import mimic.rl.dynamics  # noqa: F401,E402
+import mimic.rl.gradients  # noqa: F401,E402
 
 
 @pytest.fixture(autouse=True)

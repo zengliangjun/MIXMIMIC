@@ -25,15 +25,16 @@ os.environ.setdefault("JAX_PLATFORMS", "cpu")
 import numpy as np
 import pytest
 import torch
+from instanttrack.g1.g1_constants import SPEC as REF_SPEC
 
+import mimicenv.robot as new_robot
 import mimicore.kinematics as new_kin
 import mimicore.motion as new_motion
-import mimicore.robot as new_robot
 import mimicore.rotations as rot
-from instanttrack.g1.g1_constants import SPEC as REF_SPEC
-from tasks.tracking.mdp import rewards as R
-from tasks.tracking.mdp import terminations as T
-from tasks.tracking.rl.runners.eager import EagerRunner as Runner
+from mimicenv.mdp import rewards as R
+from mimicenv.mdp import terminations as T
+from mimic.rl.runners.eager import EagerRunner as Runner
+from tasks.tracking.rl.runners.reward_term import reward_term
 
 _jax_ok = importlib.util.find_spec("jax") is not None
 pytestmark = pytest.mark.skipif(not _jax_ok, reason="jax not installed (AC-2 reference)")
@@ -73,7 +74,7 @@ def _build_mdp():
     J = NEW_SPEC.num_joints
     default_q = torch.tensor(NEW_SPEC.default_joint_pos_list(), device=dev, dtype=torch.float32)
     xi_dim = 1 + J + 3
-    from tasks.tracking.mdp.mdp import MDP as NewMDP
+    from mimicenv.mdp.mdp import MDP as NewMDP
 
     mdp = NewMDP(kin, motion, default_q, xi_dim, cfg=R.RewardCfg())
     return mdp, kin, motion, J
@@ -158,7 +159,7 @@ def test_hazard_margins_matches_bad_pose_thresholds():
     of truth (the shared ``_height_tilt_errors`` helper).
     """
     _, _, motion, J = _build_mdp()
-    from tasks.tracking.config.env_cfg import TerminationsCfg
+    from mimicenv.config.env_cfg import TerminationsCfg
 
     tcfg = TerminationsCfg()
     torch.manual_seed(11)
@@ -197,6 +198,7 @@ def test_runner_reward_term_none_is_byte_identical():
     stub = _Stub()
     stub.mdp = mdp
     stub.cfg = AlgorithmPreset()  # term_penalty defaults to None
+    stub.reward_term = reward_term  # injected by the task plugin (RuntimeBundle.reward_term)
     assert stub.cfg.term_penalty is None
 
     base_r = mdp.reward(S, f, a, a_prev, w_contact=stub.cfg.contact_reward)
@@ -230,6 +232,7 @@ def test_runner_reward_term_adds_penalty_when_set():
     stub = _Stub()
     stub.mdp = mdp
     stub.cfg = AlgorithmPreset(term_penalty=tp)
+    stub.reward_term = reward_term  # injected by the task plugin (RuntimeBundle.reward_term)
 
     base_r = mdp.reward(S, f, a, a_prev, w_contact=stub.cfg.contact_reward)
     base_d = mdp.soft_termination(S, f)
