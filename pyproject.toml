@@ -36,11 +36,11 @@ license = { text = "MIT" }
 # fails at install time instead of silently drifting. mjlab transitively pulls
 # trimesh/viser/mjviser/mediapy/rsl-rl-lib/tensordict/tyro/torchrunx/etc.
 dependencies = [
-  "mjlab==1.3.0",
+  "mjlab==1.6.0",
   "torch==2.10.0+cu128",
-  "warp-lang==1.12.1",
-  "mujoco==3.12.0",
-  "mujoco-warp==3.8.0.2",
+  "warp-lang==1.17.0",
+  "mujoco==4.0.1",
+  "mujoco-warp==4.0.1",
   "numpy==2.4.4",
   "scipy==1.17.1",
   "matplotlib==3.10.8",
@@ -53,7 +53,11 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["mimicore*", "mimic*", "tasks*"]
+include = ["mimicore*", "mimicenv*", "mimic*", "tasks*"]
+
+[project.entry-points."mixmimic.tasks"]
+tracking-g1 = "tasks.tracking.plugin:PLUGIN"
+velocity-g1 = "tasks.velocity.plugin:PLUGIN"
 
 [tool.setuptools.package-dir]
 "" = "src"

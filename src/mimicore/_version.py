@@ -21,11 +21,11 @@ __version__ = "0.1.0"
 # These are the packages whose version affects training numerics / the
 # equivalence acceptance (fp32 2e-5 vs reference curves).
 REQUIRED_VERSIONS: dict[str, str] = {
-    "mjlab": "1.3.0",
+    "mjlab": "1.6.0",
     "torch": "2.10.0+cu128",
-    "mujoco": "3.12.0",
-    "mujoco-warp": "3.8.0.2",
-    "warp-lang": "1.12.1",
+    "mujoco": "4.0.1",
+    "mujoco-warp": "4.0.1",
+    "warp-lang": "1.17.0",
     "numpy": "2.4.4",
 }
 

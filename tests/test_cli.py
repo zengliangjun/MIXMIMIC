@@ -52,3 +52,34 @@ def test_cli_unset_flags_do_not_leak_into_overrides(monkeypatch):
     ov = captured["overrides"]
     assert "dynamics" not in ov
     assert "gradient" not in ov
+
+
+def test_cli_derives_instance_run_dir(monkeypatch):
+    # No --run_dir / --log_dir: the CLI derives runs/<task>/<robot>/<preset>/<stamp>
+    # so a bare invocation still gets checkpoints + <run_dir>/tensorboard.
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    rc = train_mod.main(["--preset", "shac", "--iterations", "1"])
+    assert rc == 0
+    run_dir = captured["overrides"]["run_dir"]
+    assert run_dir.startswith("runs/tracking/g1/shac/")
+    assert len(run_dir.split("/")) == 5
+    assert "log_dir" not in captured["overrides"]
+
+
+def test_cli_resume_defaults_run_dir_to_checkpoint_parent(monkeypatch, tmp_path):
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    ckpt = tmp_path / "my_run" / "last.pt"
+    rc = train_mod.main(["--preset", "shac", "--resume", str(ckpt), "--iterations", "1"])
+    assert rc == 0
+    assert captured["overrides"]["run_dir"] == str(tmp_path / "my_run")
+
+
+def test_cli_play_writes_no_run_dir(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    rc = train_mod.main(["--preset", "shac", "--play"])
+    assert rc == 0
+    assert captured["overrides"]["play"] is True
+    assert "run_dir" not in captured["overrides"]

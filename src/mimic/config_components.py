@@ -189,7 +189,7 @@ class LoggingCfg:
     seed: int = 0
     max_hours: float | None = None
     motion_dir: str | None = None     # None -> robot spec default
-    log_dir: str | None = None
+    log_dir: str | None = None        # TensorBoard dir; None -> <run_dir>/tensorboard
 
 
 @dataclass

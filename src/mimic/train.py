@@ -5,6 +5,22 @@ Phase 0 smoke target::
     python -m mimic.train --task tracking --robot g1 --preset supermimic \
         --backend eager --iterations 3 --num_envs 64
 
+
+        "--preset",
+        "nablamimic",
+        "--iterations",
+        "100000",
+        "--num_envs",
+        "1024",
+        "--run_dir",
+        "./runs/nablamimic_full",
+        "--ckpt_every",
+        "5000",
+        "--log_every",
+        "100",
+        "--seed",
+        "0",
+
 runs on CPU when CUDA is unavailable (fp32, no crash). To exercise the policy/critic
 path within a handful of iterations, pass ``--wm_only_iters 0`` (the SuperMimic
 baseline holds policy updates for the first 500 iters).
@@ -16,6 +32,7 @@ import argparse
 import os
 import os.path as osp
 import sys
+import time
 from pathlib import Path
 
 ROOT_DIR = osp.abspath(osp.join(osp.dirname(__file__), "../.."))
@@ -29,6 +46,16 @@ def _bootstrap_paths() -> None:
     src_dir = here.parent.parent  # .../MIXMIMIC/src
     if str(src_dir) not in sys.path:
         sys.path.insert(0, str(src_dir))
+
+
+def _default_run_dir(task: str, robot: str, preset: str) -> str:
+    """Per-instance run dir, mirroring supermimic's ``logs/<task_id>/<timestamp>``.
+
+    ``runs/<task>/<robot>/<preset>/<YYYY-mm-dd_HH-MM-SS>`` keeps every run
+    discoverable with a single ``tensorboard --logdir runs/``; no --run_dir or
+    --log_dir is needed (TensorBoard defaults to ``<run_dir>/tensorboard``).
+    """
+    return os.path.join("runs", task, robot, preset, time.strftime("%Y-%m-%d_%H-%M-%S"))
 
 
 def _build_argparser() -> argparse.ArgumentParser:
@@ -55,9 +82,11 @@ def _build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--log_every", type=int, default=None)
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--motion_dir", default=None)
-    p.add_argument("--log_dir", default=None)
+    p.add_argument("--log_dir", default=None,
+                   help="TensorBoard event dir (default: <run_dir>/tensorboard)")
     p.add_argument("--run_dir", default=None,
-                   help="checkpoint + args.json + train_log.csv output dir (Phase 2); unset = no disk IO")
+                   help="checkpoint + args.json + train_log.csv output dir "
+                        "(default: runs/<task>/<robot>/<preset>/<timestamp>)")
     p.add_argument("--ckpt", default=None,
                    help="with --play: load policy weights from this checkpoint to evaluate")
     p.add_argument("--resume", default=None,
@@ -96,6 +125,12 @@ def main(argv: list[str] | None = None) -> int:
                                             "dynamics", "gradient"}}
     if args.play:
         overrides["play"] = True
+    elif args.run_dir is None:
+        # No explicit --run_dir: derive the instance dir so a bare CLI invocation
+        # still writes checkpoints + TensorBoard. Resume keeps writing into the
+        # checkpoint's own run dir; --play writes nothing.
+        overrides["run_dir"] = (osp.dirname(osp.abspath(args.resume)) if args.resume
+                                else _default_run_dir(args.task, args.robot, args.preset))
     from mimic.assemble import build_runner
     runner = build_runner(preset_name=args.preset, robot=args.robot, task=args.task,
                           backend=args.backend, device=args.device, overrides=overrides)
@@ -103,20 +138,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.argv += [
-        "--preset",
-        "nablamimic",
-        "--iterations",
-        "100000",
-        "--num_envs",
-        "1024",
-        "--run_dir",
-        "./runs/nablamimic_full",
-        "--ckpt_every",
-        "5000",
-        "--log_every",
-        "100",
-        "--seed",
-        "0",
-    ]
     raise SystemExit(main())

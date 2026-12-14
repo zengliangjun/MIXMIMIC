@@ -85,8 +85,8 @@ def test_resume_iteration_numbering_is_continuous(tmp_path, capsys):
     rc = r.train()
     out = capsys.readouterr().out
     assert rc == 0
-    assert "it 3" in out and "it 4" in out
-    assert "it 0" not in out and "it 1" not in out
+    assert "Learning iteration 3/4" in out and "Learning iteration 4/4" in out
+    assert "Learning iteration 1/" not in out and "Learning iteration 2/" not in out
 
 
 def test_play_ckpt_runs_eval(tmp_path, capsys):

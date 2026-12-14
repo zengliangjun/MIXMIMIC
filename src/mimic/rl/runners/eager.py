@@ -34,6 +34,7 @@ from mimic.rl.checkpoint import (
     load_into_runner,
     save_checkpoint,
 )
+from mimic.rl.logging import TrainLogger
 from mimic.rl.nets import Critic, Policy, WorldModel
 from mimic.rl.runners import ema, lr_sched
 from mimic.rl.runners.eprobe import EprobeMixin
@@ -184,6 +185,9 @@ class EagerRunner(EprobeMixin):
 
         self.sim_steps = 0
         self.step_acc = 0.0
+        # logging (created in run(); None for eval-only) and its window cursor
+        self.logger: TrainLogger | None = None
+        self._last_log_steps = 0
         # ---- Phase 6 (T4): progress-triggered policy-LR ramp arm point ----
         # ``None`` until the training return reaches ``lr_decay_ret`` (or the
         # ``lr_decay_by`` deadline); restored from a checkpoint on resume. Default
@@ -297,6 +301,8 @@ class EagerRunner(EprobeMixin):
             self.pi.update_goal_norm(g)
             a = self.pi(self.obs_hist, g)
             a = torch.clamp(a + c.optimizer.action_noise * torch.randn_like(a), -20, 20)
+            stats.setdefault("a_abs", []).append(a.abs().mean())
+            stats.setdefault("a_max", []).append(a.abs().max())
             out = self.env.step(a)
             self.buffer.add(out)
             S0, S1 = unflatten_state(out["s"]), unflatten_state(out["s1"])
@@ -322,7 +328,8 @@ class EagerRunner(EprobeMixin):
                 stats["done"].append(out["done"].float().sum())
 
     # ------------------------------------------------------------------ loop
-    def _log(self, it: int, agg: dict, stats: dict, t_log: float, t_start: float):
+    def _log(self, it: int, agg: dict, stats: dict, t_log: float, t_start: float,
+             timers: dict | None = None):
         c = self.cfg
         mean = lambda x: float(sum(float(v) for v in x) / max(len(x), 1))  # noqa: E731
         mean_nn = lambda x: mean([v for v in (float(v) for v in x) if v == v])  # noqa: E731
@@ -331,14 +338,61 @@ class EagerRunner(EprobeMixin):
         row = [it + 1, wall_h, self.sim_steps, mean(agg["wm"]), mean(agg["wm8"]), mean(agg["pi"]),
                mean(agg["v"]), mean(agg["ir"]), mean(agg["gn"]), mean(agg["surv"]), mean(stats["r"]),
                mean_nn(stats["ep_len"]), mean_nn(stats["ep_ret"]), term_frac]
-        print(f"it {it + 1} | {wall_h:.3f} h | wm {row[3]:.4f} e8 {row[4]:.4f} | pi {row[5]:.3f} v {row[6]:.4f} "
-              f"imag_r {row[7]:.3f} surv {row[9]:.3f} | sim_r {row[10]:.3f} ep_len {row[11]:.1f} ep_ret {row[12]:.3f} "
-              f"term {term_frac:.2f}", flush=True)
         csv_path = getattr(self, "_csv_path", None)
         if csv_path:
             with open(csv_path, "a") as f:
                 f.write(",".join(f"{v:.6g}" if isinstance(v, float) else str(v) for v in row) + "\n")
+
+        # ---- TensorBoard + console (supermimic-style blocks) ----
+        now = time.time()
+        elapsed = now - t_start
+        iteration_s = max(now - t_log, 1e-9)
+        steps = self.sim_steps - self._last_log_steps
+        self._last_log_steps = self.sim_steps
+        total_it = self.start_it + c.update_loop.iterations
+        eta_s = elapsed / max(it + 1, 1) * max(total_it - (it + 1), 0)
+        algo = {
+            "Loss/wm": row[3], "Loss/wm_e8": row[4], "Loss/policy": row[5],
+            "Loss/value": row[6], "Loss/imag_reward": row[7], "Loss/grad_norm": row[8],
+            "Loss/survival": row[9],
+            "Algo/lr": self.lr_at(it), "Algo/pi_mult": self._pi_mult(it),
+        }
+        if stats.get("a_abs"):
+            algo["Algo/action_abs_mean"] = mean(stats["a_abs"])
+        if stats.get("a_max"):
+            algo["Algo/action_abs_max"] = mean(stats["a_max"])
+        train = {
+            "Train/sim_reward": row[10],
+            "Train/mean_episode_length": row[11],
+            "Train/mean_episode_return": row[12],
+            "Train/termination_fraction": term_frac,
+        }
+        perf = {
+            "sim_steps": self.sim_steps,
+            "iteration_s": iteration_s,
+            "elapsed_s": elapsed,
+            "eta_s": eta_s,
+            "wall_h": wall_h,
+        }
+        if timers is not None:
+            perf.update({"fps": steps / iteration_s,
+                         "collection_s": timers["collect"],
+                         "wm_s": timers["wm"],
+                         "policy_s": timers["policy"]})
+        if self.logger is not None:
+            self.logger.log(it + 1, algo=algo, train=train, env=self._env_log(), perf=perf)
         return math.isfinite(row[3]) and (not agg["pi"] or math.isfinite(row[5]))
+
+    def _env_log(self) -> dict:
+        """Drain the task env's own metrics (mjlab ``extras["log"]``), if any.
+
+        Tracking's ``TrackingSim`` has no such hook and returns ``{}``; the
+        velocity adapter accumulates mjlab's ``Episode_Reward/*`` /
+        ``Episode_Metrics/*`` / ``Curriculum/*`` / command ``Metrics/*`` keys
+        and hands them over here once per log window.
+        """
+        pop = getattr(self.env, "pop_env_log", None)
+        return pop() if pop is not None else {}
 
     def _maybe_save(self, it: int, t_start: float) -> None:
         """Periodic checkpoint save (ckpt_every / ckpt_minutes) when run_dir is set."""
@@ -358,6 +412,8 @@ class EagerRunner(EprobeMixin):
         self._last_ckpt_wall = 0.0
         if run_dir:
             os.makedirs(run_dir, exist_ok=True)
+            tb_dir = c.logging.log_dir or os.path.join(run_dir, "tensorboard")
+            print(f"[INFO] run dir: {run_dir}  tensorboard: {tb_dir}", flush=True)
             args = cfg_to_dict(c)
             args["preset_name"] = getattr(self, "preset_name", None)
             with open(os.path.join(run_dir, "args.json"), "w") as f:
@@ -366,12 +422,18 @@ class EagerRunner(EprobeMixin):
             if not os.path.exists(self._csv_path):
                 with open(self._csv_path, "w") as f:
                     f.write("iteration,wall_h,sim_steps,wm,wm8,pi,v,ir,gn,surv,sim_r,ep_len,ep_ret,term_frac\n")
+        # TensorBoard + detail console: <run_dir>/tensorboard unless --log_dir is set.
+        self.logger = TrainLogger(run_name=getattr(self, "preset_name", None),
+                                  run_dir=run_dir, log_dir=c.logging.log_dir,
+                                  total_it=self.start_it + c.update_loop.iterations)
         stats = {"r": [], "ep_len": [], "ep_ret": [], "term": [], "done": []}
         self.collect(c.rollout.warmup_steps, stats)  # fill the replay buffer
+        self._last_log_steps = self.sim_steps
         t_start = time.time() - self._wall_offset
         t_log = time.time()
         agg = {"wm": [], "wm8": [], "pi": [], "v": [], "ir": [], "gn": [], "surv": []}
         policy_start = c.update_loop.wm_only_iters
+        timers = {"collect": 0.0, "wm": 0.0, "policy": 0.0}
         if policy_start == 0:
             print("policy updates start at iteration 0", flush=True)
         for local_it in range(c.update_loop.iterations):
@@ -391,21 +453,28 @@ class EagerRunner(EprobeMixin):
             self.step_acc += 1.0 / c.update_loop.utd
             n = int(self.step_acc)
             self.step_acc -= n
+            t_phase = time.time()
             self.collect(n, stats)
+            timers["collect"] += time.time() - t_phase
+            t_phase = time.time()
             for _ in range(c.update_loop.wm_batches):
                 l, e8 = self._g_wm()
+            timers["wm"] += time.time() - t_phase
             agg["wm"].append(l), agg["wm8"].append(e8)
             if it >= policy_start:
+                t_phase = time.time()
                 pl, vl, ir, gn, surv = self._g_pi()
                 self._ema_step()
+                timers["policy"] += time.time() - t_phase
                 agg["pi"].append(pl), agg["v"].append(vl), agg["ir"].append(ir), agg["gn"].append(gn), agg["surv"].append(surv)
             if (it + 1) % c.logging.log_every == 0:
-                ok = self._log(it, agg, stats, t_log, t_start)
+                ok = self._log(it, agg, stats, t_log, t_start, timers)
                 # Phase 6 T4: arm the progress-triggered LR ramp on the same
                 # log-window cadence as instantTrack L1137-1141 (stats still
                 # populated here, reset below). No-op when lr_decay_ret == 0.
                 self._arm_lr_decay(it, stats)
                 t_log = time.time()
+                timers = {"collect": 0.0, "wm": 0.0, "policy": 0.0}
                 stats = {k: [] for k in stats}
                 agg = {k: [] for k in agg}
                 if not ok:
@@ -413,16 +482,21 @@ class EagerRunner(EprobeMixin):
                     if run_dir:
                         save_checkpoint(self, run_dir, it=it + 1, full=True,
                                         wall_time=time.time() - t_start, light=c.checkpoint.ckpt_light)
+                    if self.logger is not None:
+                        self.logger.close()
                     return 3
             if run_dir:
                 self._maybe_save(it + 1, t_start)
+        # final summary block (so short runs emit something), unless the last
+        # iteration was already logged by the in-loop cadence
         total_it = self.start_it + c.update_loop.iterations
-        # final summary line (so short runs emit something)
-        if agg["wm"] or stats["r"]:
+        if total_it % c.logging.log_every != 0 and (agg["wm"] or stats["r"]):
             self._log(total_it - 1, agg, stats, t_log, t_start)
         if run_dir:
             save_checkpoint(self, run_dir, it=total_it, full=True,
                             wall_time=time.time() - t_start, light=c.checkpoint.ckpt_light)
+        if self.logger is not None:
+            self.logger.close()
         print(f"done: {c.update_loop.iterations} iterations, {self.sim_steps} sim steps", flush=True)
         return 0
 
