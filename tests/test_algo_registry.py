@@ -80,8 +80,8 @@ def test_baseline_fixture_exists_and_well_formed():
     for name, d in snap.items():
         assert "env_cfg" in d
         flat = {k: v for k, v in d.items() if k != "env_cfg"}
-        assert len(flat) == 97, (
-            f"{name}: expected 97 flat fields, got {len(flat)}"
+        assert len(flat) == 110, (
+            f"{name}: expected 110 flat fields, got {len(flat)}"
         )
 
 

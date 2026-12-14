@@ -83,3 +83,55 @@ def test_cli_play_writes_no_run_dir(monkeypatch):
     assert rc == 0
     assert captured["overrides"]["play"] is True
     assert "run_dir" not in captured["overrides"]
+
+
+def test_cli_amp_profile_expands_to_one_name(monkeypatch):
+    # `--amp walk` is the whole AMP config: profile -> expert_dir + enabled.
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    rc = train_mod.main(["--preset", "supermimic", "--iterations", "1", "--amp", "walk"])
+    assert rc == 0
+    ov = captured["overrides"]
+    assert ov["amp_enabled"] is True
+    assert ov["amp_expert_dir"].endswith("WalkandRun")
+    assert "amp_profile" not in ov
+
+
+def test_cli_amp_bare_uses_default_profile(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    rc = train_mod.main(["--preset", "supermimic", "--iterations", "1", "--amp"])
+    assert rc == 0
+    assert captured["overrides"]["amp_expert_dir"].endswith("g1/amp")
+
+
+def test_cli_amp_explicit_flags_override_profile(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    rc = train_mod.main([
+        "--preset", "supermimic", "--iterations", "1",
+        "--amp", "walk", "--amp_expert_dir", "/custom", "--amp_task_lerp", "0.5",
+    ])
+    assert rc == 0
+    ov = captured["overrides"]
+    assert ov["amp_expert_dir"] == "/custom"
+    assert ov["amp_task_lerp"] == 0.5
+
+
+def test_cli_amp_expert_dir_implies_enabled(monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr("mimic.assemble.build_runner", _capture(captured))
+    rc = train_mod.main(["--preset", "supermimic", "--iterations", "1",
+                         "--amp_expert_dir", "/custom"])
+    assert rc == 0
+    ov = captured["overrides"]
+    assert ov["amp_enabled"] is True
+    assert ov["amp_expert_dir"] == "/custom"
+
+
+def test_cli_lists_amp_profiles(capsys):
+    rc = train_mod.main(["--list-amp-profiles"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    for name in ("default", "walk", "recovery"):
+        assert name in out

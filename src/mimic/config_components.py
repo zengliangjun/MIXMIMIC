@@ -149,6 +149,30 @@ class SystemsCfg:
 
 
 @dataclass
+class AmpCfg:
+    """AMP style-reward setup (default-off → bit-exact non-AMP run).
+
+    Mirrors ``supermimic.amp.AmpCfg`` defaults. ``amp_body_names`` empty means
+    "every tracked body except the anchor", resolving to the g1 13-body set; the
+    expert clips under ``amp_expert_dir`` must play at the control rate.
+    """
+
+    amp_enabled: bool = False
+    amp_expert_dir: str | None = None
+    amp_body_names: tuple[str, ...] = ()
+    amp_anchor_name: str = "torso_link"
+    amp_reward_coef: float = 0.1
+    amp_task_lerp: float = 0.75
+    amp_disc_hidden: tuple[int, ...] = (1024, 512, 256)
+    amp_lr: float = 1e-5
+    amp_batch: int = 128
+    amp_grad_penalty: float = 10.0
+    amp_trunk_wd: float = 1e-3
+    amp_head_wd: float = 0.1
+    amp_grad_clip: float = 1.0
+
+
+@dataclass
 class EprobeCfg:
     """Phase 6 T6 evaluation-guided reset steering (all default-off → inert)."""
 
@@ -226,6 +250,7 @@ COMPONENTS: tuple[tuple[str, type], ...] = (
     ("network", NetworkCfg),
     ("env_reward", EnvRewardCfg),
     ("systems", SystemsCfg),
+    ("amp_style", AmpCfg),
     ("eprobe", EprobeCfg),
     ("perf_sched", PerfSchedCfg),
     ("logging", LoggingCfg),

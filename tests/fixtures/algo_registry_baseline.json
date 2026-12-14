@@ -201,7 +201,24 @@
     "wm_only_iters": 0,
     "wm_opt": "muon",
     "wm_structured": true,
-    "wm_window": 8
+    "wm_window": 8,
+    "amp_enabled": false,
+    "amp_expert_dir": null,
+    "amp_body_names": [],
+    "amp_anchor_name": "torso_link",
+    "amp_reward_coef": 0.1,
+    "amp_task_lerp": 0.75,
+    "amp_disc_hidden": [
+      1024,
+      512,
+      256
+    ],
+    "amp_lr": 1e-05,
+    "amp_batch": 128,
+    "amp_grad_penalty": 10.0,
+    "amp_trunk_wd": 0.001,
+    "amp_head_wd": 0.1,
+    "amp_grad_clip": 1.0
   },
   "instanttrack": {
     "act_cot_clip": null,
@@ -405,7 +422,24 @@
     "wm_only_iters": 0,
     "wm_opt": "muon",
     "wm_structured": true,
-    "wm_window": 8
+    "wm_window": 8,
+    "amp_enabled": false,
+    "amp_expert_dir": null,
+    "amp_body_names": [],
+    "amp_anchor_name": "torso_link",
+    "amp_reward_coef": 0.1,
+    "amp_task_lerp": 0.75,
+    "amp_disc_hidden": [
+      1024,
+      512,
+      256
+    ],
+    "amp_lr": 1e-05,
+    "amp_batch": 128,
+    "amp_grad_penalty": 10.0,
+    "amp_trunk_wd": 0.001,
+    "amp_head_wd": 0.1,
+    "amp_grad_clip": 1.0
   },
   "nablamimic": {
     "act_cot_clip": 3,
@@ -613,7 +647,24 @@
     "wm_only_iters": 500,
     "wm_opt": "adam",
     "wm_structured": false,
-    "wm_window": 8
+    "wm_window": 8,
+    "amp_enabled": false,
+    "amp_expert_dir": null,
+    "amp_body_names": [],
+    "amp_anchor_name": "torso_link",
+    "amp_reward_coef": 0.1,
+    "amp_task_lerp": 0.75,
+    "amp_disc_hidden": [
+      1024,
+      512,
+      256
+    ],
+    "amp_lr": 1e-05,
+    "amp_batch": 128,
+    "amp_grad_penalty": 10.0,
+    "amp_trunk_wd": 0.001,
+    "amp_head_wd": 0.1,
+    "amp_grad_clip": 1.0
   },
   "shac": {
     "act_cot_clip": null,
@@ -817,7 +868,24 @@
     "wm_only_iters": 500,
     "wm_opt": "adam",
     "wm_structured": false,
-    "wm_window": 8
+    "wm_window": 8,
+    "amp_enabled": false,
+    "amp_expert_dir": null,
+    "amp_body_names": [],
+    "amp_anchor_name": "torso_link",
+    "amp_reward_coef": 0.1,
+    "amp_task_lerp": 0.75,
+    "amp_disc_hidden": [
+      1024,
+      512,
+      256
+    ],
+    "amp_lr": 1e-05,
+    "amp_batch": 128,
+    "amp_grad_penalty": 10.0,
+    "amp_trunk_wd": 0.001,
+    "amp_head_wd": 0.1,
+    "amp_grad_clip": 1.0
   },
   "supermimic": {
     "act_cot_clip": null,
@@ -1021,6 +1089,23 @@
     "wm_only_iters": 500,
     "wm_opt": "adam",
     "wm_structured": false,
-    "wm_window": 8
+    "wm_window": 8,
+    "amp_enabled": false,
+    "amp_expert_dir": null,
+    "amp_body_names": [],
+    "amp_anchor_name": "torso_link",
+    "amp_reward_coef": 0.1,
+    "amp_task_lerp": 0.75,
+    "amp_disc_hidden": [
+      1024,
+      512,
+      256
+    ],
+    "amp_lr": 1e-05,
+    "amp_batch": 128,
+    "amp_grad_penalty": 10.0,
+    "amp_trunk_wd": 0.001,
+    "amp_head_wd": 0.1,
+    "amp_grad_clip": 1.0
   }
 }

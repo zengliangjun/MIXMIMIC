@@ -83,6 +83,7 @@ def build_ckpt(runner, *, full: bool, it: int, wall_time: float = 0.0) -> dict:
         }
     else:
         ctrl = None
+    amp = getattr(runner, "amp", None)
     ck: dict = {
         "pi": pi_sd,
         "pi_live": pi_live_sd,               # no EMA -> pi_live equals pi
@@ -94,6 +95,7 @@ def build_ckpt(runner, *, full: bool, it: int, wall_time: float = 0.0) -> dict:
         "pi_avg": pi_avg_sd if full else None,  # light/eval ckpts omit the avg state (ref-compatible)
         "decay_at": getattr(runner, "decay_at", None),  # Phase 6 T4: LR ramp arm point (None = off/old)
         "ctrl": ctrl,                         # Phase 6 T6: eprobe control state (None when off/old)
+        "amp": amp.state_dict() if (full and amp is not None) else None,
         "saved_at": time.time(),
     }
     if full:
@@ -189,6 +191,12 @@ def load_into_runner(runner, ck: dict, map_location=None) -> tuple[int, int, flo
             env.bin_w_avg.copy_(fb["bin_w_avg"].to(ml))
         if ctrl.get("focus_q") is not None:
             env.set_focus(ctrl["focus_q"].to(ml), ctrl["focus_share"])
+    # AMP (default-off): resume the discriminator / normalizer / optimizer so an
+    # AMP run cannot silently continue without its style term. Old checkpoints
+    # (amp missing/None) and non-AMP runs → no-op.
+    amp = getattr(runner, "amp", None)
+    if amp is not None and ck.get("amp") is not None:
+        amp.load_state_dict(ck["amp"])
     return it, sim, wall
 
 
@@ -210,6 +218,10 @@ def structural_signature(cfg) -> tuple:
         cfg.selection.dynamics,
         cfg.selection.gradient,
         cfg.selection.robot,
+        bool(cfg.amp_style.amp_enabled),
+        tuple(cfg.amp_style.amp_disc_hidden),
+        tuple(cfg.amp_style.amp_body_names),
+        cfg.amp_style.amp_anchor_name,
     )
 
 

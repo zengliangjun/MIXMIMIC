@@ -46,6 +46,7 @@ from .config_components import (
     FLAT_FIELD_NAMES,
     FLAT_TO_COMPONENT,
     ActionTargetCfg,
+    AmpCfg,
     CheckpointCfg,
     CriticCfg,
     EnvRewardCfg,
@@ -140,6 +141,7 @@ class AlgorithmPreset:
     network: NetworkCfg = field(default_factory=NetworkCfg)
     env_reward: EnvRewardCfg = field(default_factory=EnvRewardCfg)
     systems: SystemsCfg = field(default_factory=SystemsCfg)
+    amp_style: AmpCfg = field(default_factory=AmpCfg)
     eprobe: EprobeCfg = field(default_factory=EprobeCfg)
     perf_sched: PerfSchedCfg = field(default_factory=PerfSchedCfg)
     logging: LoggingCfg = field(default_factory=LoggingCfg)
@@ -400,6 +402,20 @@ def validate(cfg: AlgorithmPreset) -> None:
     # pi_ema > 0 accepted (Phase 6): policy EMA is implemented in the runner + checkpoint.
     if cfg.perf_sched.amp not in ("none", "bf16"):
         raise ValueError(f"unknown amp {cfg.perf_sched.amp!r}")
+    # ---- AMP style reward (default-off): front-load dependency / range checks ----
+    if cfg.amp_style.amp_enabled:
+        if not cfg.amp_style.amp_expert_dir:
+            raise ValueError("amp_enabled requires amp_expert_dir (a directory of expert .npz clips)")
+        if not (0.0 <= cfg.amp_style.amp_task_lerp <= 1.0):
+            raise ValueError(f"amp_task_lerp must be in [0, 1], got {cfg.amp_style.amp_task_lerp}")
+        if cfg.amp_style.amp_lr <= 0 or cfg.amp_style.amp_batch < 1 or not cfg.amp_style.amp_disc_hidden:
+            raise ValueError(
+                "AMP needs amp_lr > 0, amp_batch >= 1 and a non-empty amp_disc_hidden; "
+                f"got lr={cfg.amp_style.amp_lr}, batch={cfg.amp_style.amp_batch}, "
+                f"hidden={cfg.amp_style.amp_disc_hidden}"
+            )
+        if not cfg.amp_style.amp_anchor_name:
+            raise ValueError("amp_anchor_name must be non-empty")
     # ---- Phase 6 (T4): lr schedule deadline requires a return trigger ----
     # Mirrors instantTrack train.py L211: ``assert not args.lr_decay_by or args.lr_decay_ret > 0``.
     if cfg.lr_schedule.lr_decay_by and not cfg.lr_schedule.lr_decay_ret > 0:

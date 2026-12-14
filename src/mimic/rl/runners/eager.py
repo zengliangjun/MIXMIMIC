@@ -89,6 +89,7 @@ class EagerRunner(EprobeMixin):
         self.spec, self.motion, self.layout, self.mdp, self.terms = (
             bundle.spec, bundle.motion, bundle.layout, bundle.mdp, bundle.terms)
         self.sim_cfg = bundle.sim_cfg  # kept to build the eprobe probe simulator (Phase 6 T6)
+        self.kin = bundle.kin
         self.env = bundle.env
         self.mirror = bundle.mirror
         self.max_step_reward = bundle.max_step_reward
@@ -182,6 +183,17 @@ class EagerRunner(EprobeMixin):
             self._eprobe_setup()
         self.buffer = ReplayBuffer(c.rollout.buffer_steps, c.rollout.num_envs, device, J, layout.dim, None, None)
         self.obs_hist = torch.zeros(c.rollout.num_envs, self.Hh, mdp.obs_dim, device=device)
+
+        # ---- AMP style reward (default-off → bit-exact non-AMP run) ----
+        # The discriminator is fit from the replay buffer, so it is built after the
+        # buffer. The blend rescales the task ceiling; keep the reset sampler and
+        # the normalized-return log calibrated (mirrors supermimic's AmpRunner).
+        from mimic.rl.amp import build_amp
+        self.amp = build_amp(c, self.spec, self.kin, device)
+        self._amp_metrics: dict[str, float] = {}
+        if self.amp is not None:
+            self.max_step_reward = (c.amp_style.amp_task_lerp * self.max_step_reward
+                                    + (1.0 - c.amp_style.amp_task_lerp) * c.amp_style.amp_reward_coef)
 
         self.sim_steps = 0
         self.step_acc = 0.0
@@ -361,6 +373,8 @@ class EagerRunner(EprobeMixin):
             algo["Algo/action_abs_mean"] = mean(stats["a_abs"])
         if stats.get("a_max"):
             algo["Algo/action_abs_max"] = mean(stats["a_max"])
+        if self._amp_metrics:
+            algo.update(self._amp_metrics)
         train = {
             "Train/sim_reward": row[10],
             "Train/mean_episode_length": row[11],
@@ -464,6 +478,11 @@ class EagerRunner(EprobeMixin):
             if it >= policy_start:
                 t_phase = time.time()
                 pl, vl, ir, gn, surv = self._g_pi()
+                if self.amp is not None:
+                    # One discriminator step per policy update, outside the
+                    # (possibly CUDA-graph-captured) policy update: the AMP
+                    # optimizer / numpy statistics must stay on the host path.
+                    self._amp_metrics = self.amp.update(self.buffer)
                 self._ema_step()
                 timers["policy"] += time.time() - t_phase
                 agg["pi"].append(pl), agg["v"].append(vl), agg["ir"].append(ir), agg["gn"].append(gn), agg["surv"].append(surv)

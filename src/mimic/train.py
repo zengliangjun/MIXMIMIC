@@ -5,6 +5,12 @@ Phase 0 smoke target::
     python -m mimic.train --task tracking --robot g1 --preset supermimic \
         --backend eager --iterations 3 --num_envs 64
 
+    python src/mimic/train.py --task velocity --robot g1 --preset supermimic \
+        --backend eager --iterations 3 --num_envs 64  --amp walk
+
+    python src/mimic/train.py --task velocity --robot g1 --preset supermimic \
+        --backend eager --iterations 3 --num_envs 64
+
 
         "--preset",
         "nablamimic",
@@ -98,6 +104,23 @@ def _build_argparser() -> argparse.ArgumentParser:
                    help="also write eval-only ckpt_*.pt checkpoints alongside last.pt")
     p.add_argument("--play", action="store_true",
                    help="eval mode: no domain randomization / obs noise / push, no auto-reset")
+
+    p.add_argument("--amp", dest="amp_profile", nargs="?", const="default", default=None,
+                   metavar="PROFILE",
+                   help="enable the AMP style reward from a named profile "
+                        "(default: 'default'; list with --list-amp-profiles)")
+    p.add_argument("--amp_expert_dir", default=None,
+                   help="directory (recursively) of expert .npz clips at the control rate "
+                        "(overrides the profile)")
+    p.add_argument("--amp_reward_coef", type=float, default=None, help="style reward scale")
+    p.add_argument("--amp_task_lerp", type=float, default=None,
+                   help="task-reward weight in (1-lerp)*style + lerp*task")
+    p.add_argument("--amp_body_names", nargs="+", default=None,
+                   help="bodies scored by the discriminator (default: tracked minus anchor)")
+    p.add_argument("--amp_anchor_name", default=None,
+                   help="anchor body for the relative features (default: torso_link)")
+    p.add_argument("--list-amp-profiles", action="store_true",
+                   help="print the named AMP profiles and exit")
     p.add_argument("--list-presets", action="store_true", help="print available presets (with deferred flags) and exit")
     return p
 
@@ -117,12 +140,35 @@ def main(argv: list[str] | None = None) -> int:
             if deferred:
                 print(f"{'':16s}deferred -> later phase: {', '.join(deferred)}")
         return 0
+    if args.list_amp_profiles:
+        from mimic.rl.amp.profiles import amp_profile_overrides, list_amp_profiles
+        print("available AMP profiles:")
+        for name in list_amp_profiles():
+            prof = amp_profile_overrides(name)
+            n_bodies = len(prof.get("amp_body_names") or ())
+            print(f"  {name:10s} coef={prof.get('amp_reward_coef')} "
+                  f"lerp={prof.get('amp_task_lerp')} "
+                  f"anchor={prof.get('amp_anchor_name')} "
+                  f"bodies={n_bodies or 'auto'} "
+                  f"dir={prof.get('amp_expert_dir', '-')}")
+        return 0
     overrides = {k: v for k, v in vars(args).items()
                  if v is not None and k in {"iterations", "num_envs", "wm_only_iters", "log_every", "seed",
                                             "motion_dir", "log_dir", "wm_opt", "pi_opt", "wm_mirror",
                                             "fused_adam", "no_sync", "run_dir", "ckpt", "resume",
                                             "ckpt_every", "ckpt_minutes", "ckpt_light",
-                                            "dynamics", "gradient"}}
+                                            "dynamics", "gradient",
+                                            "amp_expert_dir", "amp_reward_coef",
+                                            "amp_task_lerp", "amp_body_names", "amp_anchor_name"}}
+    if overrides.get("amp_body_names") is not None:
+        overrides["amp_body_names"] = tuple(overrides["amp_body_names"])
+    if args.amp_profile is not None:
+        # A named profile supplies the base AMP config; explicit --amp_* flags win.
+        from mimic.rl.amp.profiles import amp_profile_overrides
+        overrides = {**amp_profile_overrides(args.amp_profile), **overrides,
+                     "amp_enabled": True}
+    elif any(k.startswith("amp_") for k in overrides):
+        overrides["amp_enabled"] = True  # --amp_expert_dir etc. imply --amp
     if args.play:
         overrides["play"] = True
     elif args.run_dir is None:

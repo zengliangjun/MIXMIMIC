@@ -156,6 +156,12 @@ class PolicyTrainer:
         f_all = flat(Fs)
         r, d = self._reward_term(S_all, f_all, flat(As), flat(Aps))
         r, d = r.view(self.r.HZ, B), d.view(self.r.HZ, B)
+        if self.r.amp is not None:
+            # AMP style blend: (1 - lerp) * style + lerp * task on the same
+            # (H, B) per-step reward. The style term is a no-grad constant, so
+            # the policy gradient only sees the (differentiable) task term scaled
+            # by lerp — mirrors the reference's AmpRewardFn.
+            r = self.r.amp.blend_reward(r.reshape(-1), S0, Ss).view(self.r.HZ, B)
         v_boot = self.r.critic(self._critic_input(S, f, xi_n, g))
         J, c_t, c = actor_objective(r, d, v_boot, cfg.optimizer.gamma, loop_cumprod=self.r.capturable)
         r_sum = (c_t * r).detach().sum(0)
